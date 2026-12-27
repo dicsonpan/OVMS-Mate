@@ -8,15 +8,23 @@ interface StatusCardProps {
 }
 
 // TeslaMate-style duration format: HH:MM
-const formatDuration = (seconds: number) => {
+const formatDuration = (seconds: number | null | undefined) => {
   if (!seconds && seconds !== 0) return '--:--';
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
+  const h = Math.floor((seconds as number) / 3600);
+  const m = Math.floor(((seconds as number) % 3600) / 60);
   return `${h}:${m.toString().padStart(2, '0')}`;
 };
 
 const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
   const [displayLocation, setDisplayLocation] = useState<string>('Locating...');
+
+  /**
+   * A metric the car never published reads as a dash, not as zero. OVMS only
+   * sends what changed, so an absent metric means "we do not know" and printing
+   * `0.0A` for it would look like a measurement.
+   */
+  const fmt = (v: number | undefined, digits: number, unit = ''): string =>
+    v === undefined || v === null || Number.isNaN(v) ? '—' : `${v.toFixed(digits)}${unit}`;
 
   // Effect to handle Location logic (OVMS Name vs Reverse Geocoding)
   useEffect(() => {
@@ -74,14 +82,22 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
 
   // 1. Driving State Logic
   let state = VehicleState.Parked;
-  let stateDuration = data.parkTime;
-  
-  if (data.lastUpdateAge > 10) {
+  let stateDuration: number | null = data.parkTime;
+
+  if (data.freshness && !data.freshness.live) {
+    // The server tells us whether the car is actually answering. Trusting that
+    // beats the old `lastUpdateAge > 10` guess, which called a car asleep only
+    // after ten minutes and otherwise showed hours-old numbers as live.
+    // The age is null here on purpose: `xi3.s.age` stops advancing once the car
+    // sleeps, so any number would be invented.
     state = VehicleState.Asleep;
+    stateDuration = data.freshness.ageSeconds;
   } else if (data.driveTime > 1 || data.speed > 0) {
     state = VehicleState.Driving;
     stateDuration = data.driveTime;
   }
+
+  const stale = data.freshness ? !data.freshness.live : false;
 
   // 2. Charging Logic
   const isCharging = (data.chargePilotA || 0) > 0 && data.chargePlugStatus === 'Connected';
@@ -124,7 +140,9 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
             state === VehicleState.Asleep ? 'bg-purple-600' : 'bg-green-500'
           }`}></div>
           <span className="font-bold text-sm tracking-widest uppercase">{state}</span>
-          <span className="text-slate-500 text-xs">for {formatDuration(stateDuration)}</span>
+          {stateDuration !== null && stateDuration !== undefined && (
+            <span className="text-slate-500 text-xs">for {formatDuration(stateDuration)}</span>
+          )}
           {data.gear && <span className="ml-auto bg-slate-700 text-white font-mono font-bold px-2 py-0.5 rounded text-xs">{data.gear}</span>}
         </div>
 
@@ -186,7 +204,9 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
           ].map((t, i) => (
             <div key={i} className="text-center p-1 bg-slate-900/30 rounded-lg">
               <div className="text-[14px]">{t.icon}</div>
-              <div className="text-[10px] text-white font-bold">{Math.round(t.val || 0)}°</div>
+              <div className="text-[10px] text-white font-bold">
+                {t.val === undefined ? '—' : `${Math.round(t.val)}°`}
+              </div>
               <div className="text-[7px] text-slate-500 uppercase">{t.label}</div>
             </div>
           ))}
@@ -197,32 +217,50 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
       <div className="bg-slate-800 rounded-2xl p-4 border border-slate-700">
         <div className="flex justify-between items-center mb-3">
           <h3 className="text-xs font-black text-slate-500 uppercase">Battery & Charging</h3>
-          {isCharging && <span className="text-[10px] bg-green-500/20 text-green-400 px-2 py-0.5 rounded-full font-bold">CHARGING</span>}
-          {isCharged && <span className="text-[10px] bg-blue-500/20 text-blue-400 px-2 py-0.5 rounded-full font-bold">CHARGED</span>}
+          {isCharging && (
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                stale ? 'bg-slate-700 text-slate-400' : 'bg-green-500/20 text-green-400'
+              }`}
+            >
+              {stale ? '最后已知：充电中' : 'CHARGING'}
+            </span>
+          )}
+          {isCharged && (
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                stale ? 'bg-slate-700 text-slate-400' : 'bg-blue-500/20 text-blue-400'
+              }`}
+            >
+              {stale ? '最后已知：已充满' : 'CHARGED'}
+            </span>
+          )}
         </div>
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-2">
             <div className="flex justify-between text-xs">
               <span className="text-slate-500">SoH</span>
-              <span className="text-green-400 font-bold">{data.soh}%</span>
+              <span className="text-green-400 font-bold">
+                {data.soh === undefined ? '—' : `${data.soh}%`}
+              </span>
             </div>
             <div className="flex justify-between text-xs">
               <span className="text-slate-500">Voltage</span>
-              <span className="font-mono">{(data.voltage || 0).toFixed(1)}V</span>
+              <span className="font-mono">{fmt(data.voltage, 1, 'V')}</span>
             </div>
             <div className="flex justify-between text-xs">
               <span className="text-slate-500">Current</span>
-              <span className="font-mono">{(data.current || 0).toFixed(1)}A</span>
+              <span className="font-mono">{fmt(data.current, 1, 'A')}</span>
             </div>
           </div>
           <div className="space-y-2 border-l border-slate-700 pl-4">
             <div className="flex justify-between text-xs font-bold text-blue-300">
               <span className="text-slate-500 font-normal">12V Battery</span>
-              <span>{(data.voltage12v || 0).toFixed(1)}V</span>
+              <span>{fmt(data.voltage12v, 1, 'V')}</span>
             </div>
             <div className="flex justify-between text-xs">
               <span className="text-slate-500">12V Current</span>
-              <span className="font-mono">{(data.current12v || 0).toFixed(1)}A</span>
+              <span className="font-mono">{fmt(data.current12v, 1, 'A')}</span>
             </div>
           </div>
         </div>
@@ -265,8 +303,8 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
           </div>
         </div>
         <div className="flex justify-between text-[10px] text-slate-500 mt-2 pt-2 border-t border-slate-700/50">
-          <span>GPS Quality: {data.gpsQuality}%</span>
-          <span>Satellites: {data.gpsSats || 0}</span>
+          <span>GPS Quality: {data.gpsQuality === undefined ? '—' : `${data.gpsQuality}%`}</span>
+          <span>Satellites: {data.gpsSats === undefined ? '—' : data.gpsSats}</span>
         </div>
       </div>
     </div>

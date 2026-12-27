@@ -1,183 +1,124 @@
+/**
+ * Data access for the UI.
+ *
+ * Everything goes through the OVMS Mate API now -- there is no Supabase client
+ * and no mock fallback. When a call fails the caller gets an exception rather
+ * than fabricated data: a dashboard that silently shows invented numbers is
+ * worse than one that shows an error.
+ */
 
-import { supabase, isSupabaseConfigured } from './supabaseClient';
-import { MOCK_DRIVES, MOCK_CHARGES, getLiveTelemetry } from './mockData';
-import { DriveSession, ChargeSession, TelemetryData } from '../types';
+import { api, ApiError } from './api';
+import {
+  toChargeChart,
+  toChargeSession,
+  toDrivePath,
+  toDriveSession,
+  toTelemetry,
+} from './adapters';
+import type { ChargeSession, DrivePathPoint, DriveSession, TelemetryData } from '../types';
 
-export const fetchLatestTelemetry = async (): Promise<TelemetryData> => {
-  if (isSupabaseConfigured() && supabase) {
-    try {
-      const { data } = await supabase
-        .from('telemetry')
-        .select('*')
-        .order('timestamp', { ascending: false })
-        .limit(1)
-        .single();
+export { ApiError };
 
-      if (data) {
-        return {
-           vehicleId: data.vehicle_id,
-           timestamp: data.timestamp,
-           soc: data.soc,
-           soh: data.soh,
-           rangeEst: data.range_est,
-           speed: data.speed,
-           odometer: data.odometer,
-           tripDistance: data.trip_distance,
-           tripConsumptionAvg: data.trip_consumption,
-           consumptionInst: data.consumption_inst,
-           motorRpm: data.motor_rpm,
-           tripEnergyUsed: data.trip_energy,
-           power: data.power || 0,
-           voltage: data.voltage || 0,
-           current: data.current || 0,
-           voltage12v: data.voltage_12v,
-           current12v: data.current_12v,
-           chargeState: data.charge_pilot_a > 0 ? 'Charging' : 'Stopped',
-           chargePilotA: data.charge_pilot_a,
-           chargePlugStatus: data.charge_plug_status,
-           readyToCharge: data.charge_pilot_a > 0, // Approx
-           tempBattery: data.temp_battery || 0,
-           tempMotor: data.temp_motor || 0,
-           tempAmbient: data.temp_ambient || 0,
-           insideTemp: data.inside_temp,
-           chargerTemp: data.charger_temp,
-           ventMode: data.vent_mode,
-           acStatus: data.ac_status,
-           latitude: data.latitude,
-           longitude: data.longitude,
-           elevation: data.elevation || 0,
-           locationName: data.location_name,
-           gpsSats: data.gps_sats,
-           gpsQuality: data.gps_quality,
-           locked: data.locked,
-           carOn: data.car_on,
-           gear: data.gear,
-           parkTime: data.park_time,
-           driveTime: data.drive_time,
-           lastUpdateAge: data.last_update_age,
-           doorFL: data.door_fl,
-           doorFR: data.door_fr,
-           doorRL: data.door_rl,
-           doorRR: data.door_rr,
-           doorHood: data.door_hood,
-           doorTrunk: data.door_trunk,
-           doorChargePort: data.door_cp,
-           rawMetrics: data.raw_metrics,
-           carMetrics: data.car_metrics
-        } as TelemetryData;
-      }
-    } catch (e) { console.warn("Fetch telemetry failed:", e); }
-  }
-  return getLiveTelemetry();
-};
+export interface FetchLatestResult {
+  telemetry: TelemetryData | null;
+  rawMetrics: Record<string, string>;
+}
 
-interface FetchDrivesOptions {
+export async function fetchLatestTelemetry(vehicleId: string): Promise<FetchLatestResult> {
+  const res = await api.telemetry.latest(vehicleId);
+  return {
+    telemetry: toTelemetry(res.latest, res.metrics ?? {}, res.freshness),
+    rawMetrics: res.metrics ?? {},
+  };
+}
+
+export interface FetchDrivesOptions {
+  vehicleId: string;
   limit?: number;
   offset?: number;
   startDate?: string;
   endDate?: string;
+  /** How many of the returned drives to load trajectories for. */
+  withPaths?: number;
 }
 
-export const fetchDrives = async (options: FetchDrivesOptions = {}): Promise<DriveSession[]> => {
-  const { limit = 10, offset = 0, startDate, endDate } = options;
+export async function fetchDrives(options: FetchDrivesOptions): Promise<DriveSession[]> {
+  const { vehicleId, limit = 50, offset = 0, startDate, endDate, withPaths = 0 } = options;
+  const res = await api.drives.list(vehicleId, {
+    limit,
+    offset,
+    from: startDate,
+    to: endDate,
+  });
 
-  if (isSupabaseConfigured() && supabase) {
-    try {
-      let query = supabase
-        .from('drives')
-        .select('*')
-        .order('start_date', { ascending: false });
+  const drives = res.drives.map((row) => toDriveSession(row));
+  if (withPaths <= 0) return drives;
 
-      if (startDate) {
-        query = query.gte('start_date', `${startDate}T00:00:00.000Z`);
-      }
-      if (endDate) {
-        query = query.lte('start_date', `${endDate}T23:59:59.999Z`);
-      }
-
-      query = query.range(offset, offset + limit - 1);
-
-      const { data } = await query;
-        
-      if (data) return data.map((d: any) => ({
-          id: d.id,
-          startDate: d.start_date,
-          endDate: d.end_date,
-          distance: d.distance !== null ? Number(d.distance.toFixed(2)) : 0,
-          duration: d.duration || 0,
-          consumption: d.consumption !== null ? Number(d.consumption.toFixed(2)) : 0,
-          efficiency: d.efficiency || 0,
-          startSoc: d.start_soc,
-          endSoc: d.end_soc,
-          path: d.path || [] 
-      })) as DriveSession[];
-    } catch (e) { console.warn("Fetch drives failed:", e); }
+  // Trajectories are a separate request per drive, so load them in small
+  // batches rather than firing fifty at once.
+  const targets = drives.slice(0, withPaths);
+  const BATCH = 5;
+  for (let i = 0; i < targets.length; i += BATCH) {
+    const slice = targets.slice(i, i + BATCH);
+    await Promise.all(
+      slice.map(async (drive) => {
+        try {
+          const pts = await api.drives.points(vehicleId, drive.id, 150);
+          drive.path = toDrivePath(pts.points);
+        } catch {
+          // A drive without points still renders; only its speed chart is empty.
+        }
+      }),
+    );
   }
+  return drives;
+}
 
-  // Fallback / Mock Data filtering simulation
-  let filteredMock = [...MOCK_DRIVES];
-  if (startDate) {
-    filteredMock = filteredMock.filter(d => new Date(d.startDate) >= new Date(startDate));
-  }
-  if (endDate) {
-    filteredMock = filteredMock.filter(d => new Date(d.startDate) <= new Date(`${endDate}T23:59:59Z`));
-  }
-  filteredMock.sort((a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime());
-  return filteredMock.slice(offset, offset + limit);
-};
+export async function fetchDrivePath(
+  vehicleId: string,
+  driveId: string,
+  max = 2000,
+): Promise<DrivePathPoint[]> {
+  const pts = await api.drives.points(vehicleId, driveId, max);
+  return toDrivePath(pts.points);
+}
 
-interface FetchChargesOptions {
+export interface FetchChargesOptions {
+  vehicleId: string;
   limit?: number;
   offset?: number;
   startDate?: string;
   endDate?: string;
+  /** How many of the returned sessions to load power curves for. */
+  withCharts?: number;
 }
 
-export const fetchCharges = async (options: FetchChargesOptions = {}): Promise<ChargeSession[]> => {
-  const { limit = 10, offset = 0, startDate, endDate } = options;
+export async function fetchCharges(options: FetchChargesOptions): Promise<ChargeSession[]> {
+  const { vehicleId, limit = 50, offset = 0, startDate, endDate, withCharts = 0 } = options;
+  const res = await api.charges.list(vehicleId, {
+    limit,
+    offset,
+    from: startDate,
+    to: endDate,
+  });
 
-  if (isSupabaseConfigured() && supabase) {
-    try {
-      let query = supabase
-        .from('charges')
-        .select('*')
-        .order('date', { ascending: false });
+  const charges = res.charges.map((row) => toChargeSession(row));
+  if (withCharts <= 0) return charges;
 
-      // Automatic filter: duration > 1 min
-      query = query.gt('duration', 1);
-
-      if (startDate) {
-        query = query.gte('date', `${startDate}T00:00:00.000Z`);
-      }
-      if (endDate) {
-        query = query.lte('date', `${endDate}T23:59:59.999Z`);
-      }
-
-      query = query.range(offset, offset + limit - 1);
-
-      const { data } = await query;
-      if (data) return data.map((c: any) => ({
-        id: c.id,
-        date: c.date,
-        endDate: c.end_date,
-        location: c.location,
-        latitude: c.latitude,
-        longitude: c.longitude,
-        startSoc: c.start_soc || 0,
-        endSoc: c.end_soc || 0,
-        addedKwh: c.added_kwh !== null ? Number(c.added_kwh.toFixed(1)) : 0,
-        duration: c.duration || 0,
-        avgPower: c.avg_power !== null ? Number(c.avg_power.toFixed(1)) : 0,
-        maxPower: c.max_power !== null ? Number(c.max_power.toFixed(1)) : 0,
-        chartData: c.chart_data || []
-      })) as ChargeSession[];
-    } catch (e) { console.warn("Fetch charges failed:", e); }
+  const targets = charges.slice(0, withCharts);
+  const BATCH = 5;
+  for (let i = 0; i < targets.length; i += BATCH) {
+    const slice = targets.slice(i, i + BATCH);
+    await Promise.all(
+      slice.map(async (charge) => {
+        try {
+          const pts = await api.charges.points(vehicleId, charge.id);
+          charge.chartData = toChargeChart(pts.points);
+        } catch {
+          // Cost falls back to the rate at session start without a curve.
+        }
+      }),
+    );
   }
-  
-  // Mock Data fallback
-  let filtered = [...MOCK_CHARGES];
-  if (startDate) filtered = filtered.filter(c => new Date(c.date) >= new Date(startDate));
-  if (endDate) filtered = filtered.filter(c => new Date(c.date) <= new Date(`${endDate}T23:59:59Z`));
-  filtered = filtered.filter(c => c.duration > 1);
-  return filtered.slice(offset, offset + limit);
-};
+  return charges;
+}

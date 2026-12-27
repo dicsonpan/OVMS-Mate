@@ -34,3 +34,12 @@ build
 *.swo
 
 # User requested: Exclude all files in images directory
+
+# Cloudflare local state
+.wrangler
+
+# Generated migration SQL (rebuild with scripts/migrate-supabase.mjs)
+migration-out
+
+# WorkBuddy session memory
+.workbuddy

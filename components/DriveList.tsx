@@ -2,17 +2,19 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { DriveSession } from '../types';
 import { AreaChart, Area, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { analyzeDriveEfficiency } from '../services/geminiService';
+import { analyzeDriveEfficiency } from '../services/aiService';
 import { fetchDrives } from '../services/dataService';
 
 interface DriveListProps {
-  // Drives are now fetched internally, no longer passed as props
+  vehicleId: string;
   onViewMap: (drive: DriveSession) => void;
 }
 
-const PAGE_SIZE = 10;
+/** How many drives to pull for the selected period, and how many get a trajectory. */
+const PAGE_SIZE = 50;
+const PATH_COUNT = 50;
 
-const DriveList: React.FC<DriveListProps> = ({ onViewMap }) => {
+const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
   const getToday = () => new Date().toISOString().split('T')[0];
   const getFirstDayOfMonth = () => {
     const d = new Date();
@@ -27,9 +29,12 @@ const DriveList: React.FC<DriveListProps> = ({ onViewMap }) => {
 
   const [drives, setDrives] = useState<DriveSession[]>([]);
   const [loading, setLoading] = useState(false);
-  
-  // Filter States
-  const [startDate, setStartDate] = useState(getFirstDayOfMonth());
+  const [error, setError] = useState<string | null>(null);
+
+  // Filter States. Default to the last year rather than the current month:
+  // a month with no driving (or a freshly imported history) would otherwise
+  // open on an empty list with no hint that older data exists.
+  const [startDate, setStartDate] = useState(getMonthsAgo(12));
   const [endDate, setEndDate] = useState(getToday());
 
   // Analysis States
@@ -39,18 +44,27 @@ const DriveList: React.FC<DriveListProps> = ({ onViewMap }) => {
   // Initial Load
   useEffect(() => {
     loadDrives(startDate, endDate);
-  }, []);
+  }, [vehicleId]);
 
   const loadDrives = async (start: string, end: string) => {
     setLoading(true);
-    const newDrives = await fetchDrives({
-      limit: 10000,
-      offset: 0,
-      startDate: start || undefined,
-      endDate: end || undefined
-    });
-    setDrives(newDrives);
-    setLoading(false);
+    setError(null);
+    try {
+      const newDrives = await fetchDrives({
+        vehicleId,
+        limit: PAGE_SIZE,
+        offset: 0,
+        startDate: start || undefined,
+        endDate: end || undefined,
+        withPaths: PATH_COUNT,
+      });
+      setDrives(newDrives);
+    } catch (err) {
+      setDrives([]);
+      setError(err instanceof Error ? err.message : '加载行程失败');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleFilter = () => {
@@ -81,14 +95,6 @@ const DriveList: React.FC<DriveListProps> = ({ onViewMap }) => {
     setAnalyzingId(null);
   };
 
-  // Helper to format duration like "45 min" or "1 h 12 min"
-  const formatDuration = (mins: number) => {
-    if (mins < 60) return `${Math.round(mins)} min`;
-    const h = Math.floor(mins / 60);
-    const m = Math.round(mins % 60);
-    return `${h} h ${m} min`;
-  };
-  
   const formatDurationHHMM = (totalMins: number) => {
     const h = Math.floor(totalMins / 60);
     const m = Math.round(totalMins % 60);
@@ -175,10 +181,21 @@ const DriveList: React.FC<DriveListProps> = ({ onViewMap }) => {
         <h3 className="text-xl font-bold text-white">Drives Log</h3>
         <span className="text-[10px] text-slate-500 uppercase tracking-widest font-bold mb-1">
             {drives.length} records loaded
+            {drives.length >= PAGE_SIZE ? ` (上限 ${PAGE_SIZE})` : ''}
         </span>
       </div>
 
-      {drives.length === 0 && !loading && (
+      {error && (
+        <div className="bg-red-950/50 border border-red-500/40 text-red-200 text-sm rounded-lg p-3">
+          {error}
+        </div>
+      )}
+
+      {loading && (
+        <div className="text-center text-slate-500 py-8 text-sm">加载中…</div>
+      )}
+
+      {drives.length === 0 && !loading && !error && (
         <div className="bg-slate-800/50 border border-dashed border-slate-700 rounded-xl p-10 text-center text-slate-500 text-sm">
           No drives found for this period.
         </div>

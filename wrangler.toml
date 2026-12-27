@@ -1,0 +1,114 @@
+name = "ovmsmate"
+main = "worker/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# ---------------------------------------------------------------------------
+#  Static assets: the Vite build output is served by the same Worker, so the
+#  SPA and the API share one origin. No CORS, no second deploy target.
+# ---------------------------------------------------------------------------
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+# API routes must reach the Worker; everything else falls through to assets.
+run_worker_first = ["/api/*"]
+
+# ---------------------------------------------------------------------------
+#  Data
+# ---------------------------------------------------------------------------
+[[d1_databases]]
+binding = "DB"
+database_name = "ovmsmate"
+database_id = "580d2d7c-75e6-42ac-972c-beb9a3c28b61"
+migrations_dir = "migrations"
+
+# KV is used only for short-lived, high-churn state: ingest nonces (replay
+# protection), rate-limit counters and email throttling. Anything that must
+# survive or be queried lives in D1.
+[[kv_namespaces]]
+binding = "KV"
+id = "04f3787fda534badbdb483634f5e68ab"
+
+# Full-resolution raw metric archive (NDJSON, one object per vehicle per hour).
+[[r2_buckets]]
+binding = "ARCHIVE"
+bucket_name = "ovmsmate-archive"
+
+# ---------------------------------------------------------------------------
+#  Realtime: one Durable Object per vehicle. It owns the drive/charge state
+#  machine (so ingest is processed strictly in order per vehicle), holds the
+#  latest snapshot, and fans out to browser WebSocket subscribers.
+# ---------------------------------------------------------------------------
+[[durable_objects.bindings]]
+name = "VEHICLE_STATE"
+class_name = "VehicleState"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["VehicleState"]
+
+# ---------------------------------------------------------------------------
+#  Transactional email (verification, password reset) via Cloudflare Email
+#  Service. No third-party API key, no secret to rotate.
+#  NOTE: sending to arbitrary recipients requires the Workers Paid plan; on
+#  Free it only delivers to verified addresses in the account.
+# ---------------------------------------------------------------------------
+[[send_email]]
+name = "EMAIL"
+
+# ---------------------------------------------------------------------------
+#  Routes. api.ovmsmate.com is added first so the existing Vercel-hosted apex
+#  keeps working until the new frontend is ready to take over.
+# ---------------------------------------------------------------------------
+[[routes]]
+pattern = "api.ovmsmate.com"
+custom_domain = true
+
+[vars]
+ENVIRONMENT = "production"
+APP_NAME = "OVMS Mate"
+# Public base URL used when building links inside emails.
+APP_URL = "https://ovmsmate.com"
+EMAIL_FROM = "no-reply@ovmsmate.com"
+# How long a browser session stays valid.
+SESSION_TTL_SECONDS = "1209600"   # 14 days
+# How long an email verification / reset link stays valid.
+AUTH_TOKEN_TTL_SECONDS = "86400"  # 24 h
+# Raw telemetry retention before it is folded into minute aggregates.
+RAW_RETENTION_DAYS = "14"
+# PBKDF2-HMAC-SHA256 iteration count for password hashing.
+# 600000 is the OWASP 2023 recommendation and REQUIRES the Workers Paid plan
+# (Free caps an invocation at 10ms of CPU, which cannot run it -- measured:
+# 100k iterations works on Free, 200k and 600k both fail).
+# This is temporarily lowered so the system can be exercised on the current
+# Free plan. RAISE IT BACK TO 600000 once the account is upgraded.
+PASSWORD_ITERATIONS = "100000"
+# Administrators for the closed-beta review queue. Deliberately an environment
+# variable rather than a database column: a role stored next to the data it
+# guards can be escalated into, one that has to be deployed cannot.
+ADMIN_EMAILS = "dicsonpan@gmail.com"
+# What a module is told to connect to. Clear text while the module TLS problem
+# is unsolved (see README); flip back to 18883 / "true" once it is fixed.
+MQTT_PUBLIC_HOST = "mqtt.ovmsmate.com"
+MQTT_PUBLIC_PORT = "18884"
+MQTT_PUBLIC_TLS = "false"
+
+# ---------------------------------------------------------------------------
+#  Secrets (set with `wrangler secret put <NAME>`, never committed):
+#    PASSWORD_PEPPER      32+ random bytes mixed into every password hash
+#    DATA_KEY             base64 32-byte AES-GCM key for encrypting MQTT
+#                         passwords and user-supplied AI API keys at rest
+#    INGEST_HMAC_KEY      shared secret used to authenticate the bridge
+# ---------------------------------------------------------------------------
+
+[observability]
+enabled = true
+
+# Daily retention sweep: drop raw samples, expired tokens/sessions and old
+# provisioning jobs. Minute aggregates are kept for two years.
+[triggers]
+crons = ["17 3 * * *"]
+
+# NOTE: [limits] cpu_ms is deliberately absent -- the account is on the Workers
+# Free plan, which does not support per-Worker CPU limits.

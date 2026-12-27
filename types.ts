@@ -130,6 +130,15 @@ export interface TelemetryData {
   
   rawMetrics?: Record<string, any>;
   carMetrics?: Record<string, any>;
+
+  /**
+   * The server's verdict on whether these numbers can be treated as live.
+   *
+   * The BMW i3 stops answering on the OBD-II port once it is locked, so a
+   * metric can be defined and hours old at the same time. The card renders
+   * this instead of guessing, so a stale reading never looks live.
+   */
+  freshness?: { live: boolean; reason: string; ageSeconds: number | null };
 }
 
 // --- COST & TARIFF CONFIGURATION ---
@@ -148,27 +157,18 @@ export interface ChargingLocation {
   timeSlots?: TariffSegment[]; // For TOU
 }
 
+/**
+ * What the cost calculator needs. Kept narrow on purpose: the database
+ * connection and the AI provider settings used to live here too, and both
+ * moved to the server.
+ */
 export interface OvmsConfig {
-  supabaseUrl: string;
-  supabaseKey: string;
   vehicleId: string;
-  vehicleName?: string; 
-  serverPassword?: string;
-  serverUrl?: string;
-  
-  // Deprecated simple cost, used as default fallback
-  costPerKwh?: number; 
+  vehicleName?: string;
+
+  // Fallback rate when a session does not match any charging location.
+  costPerKwh?: number;
   currency?: string;
 
-  // New Location-based Pricing
   locations?: ChargingLocation[];
-  
-  // AI Configuration
-  aiProvider?: 'gemini' | 'openai'; // Selector for AI Provider
-  geminiApiKey?: string;
-  
-  // OpenAI / Custom LLM Fields
-  openaiBaseUrl?: string; // e.g. https://api.siliconflow.cn/v1
-  openaiApiKey?: string;
-  openaiModel?: string;   // e.g. deepseek-ai/DeepSeek-V3
 }

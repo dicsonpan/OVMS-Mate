@@ -1,155 +1,246 @@
-
 # OVMS Mate
 
 <div align="center">
 
-<!-- You can replace this SVG with a hosted image later, but this serves as a placeholder -->
 <img src="https://img.shields.io/badge/OVMS-Mate-blue?style=for-the-badge&logo=electric-vehicle&logoColor=white" alt="OVMS Mate Logo" />
 
 <br/>
 
+![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)
 ![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
-![Supabase](https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
+![MQTT](https://img.shields.io/badge/MQTT-3C5280?style=for-the-badge&logo=eclipse-mosquitto&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)
 
-**A modern, TeslaMate-inspired monitoring dashboard for Open Vehicle Monitoring System (OVMS).**
-
-[Live Demo / Website](https://ovmsmate.com) | [Report Bug](https://github.com/dicsonpan/OVMS-Mate/issues)
+**A TeslaMate-inspired monitoring dashboard for [OVMS](https://www.openvehicles.com/), built for the BMW i3.**
 
 </div>
 
 ---
 
-## 📖 Introduction
+## What this is
 
-**OVMS Mate** is a self-hosted (or cloud-hosted) visualization dashboard designed for EV owners using the [OVMS](https://www.openvehicles.com/) hardware.
+OVMS Mate reads the metrics an OVMS module publishes, works out when you were
+driving and when you were charging, and shows the result: live status, a map,
+a drive log with routes and efficiency, and a charging history with cost.
 
-While the official OVMS App is great for control, **OVMS Mate** focuses on **beautiful data visualization**, **historical analysis**, and **efficiency tracking**. It draws heavy inspiration from the famous [TeslaMate](https://github.com/teslamate-org/teslamate) project but is built for the open ecosystem of OVMS.
+It is tuned for the **BMW i3**, which has a peculiarity that shapes the whole
+design: the car stops answering on the OBD-II port a few seconds after it is
+locked, and the i3 module then stops polling entirely. Data therefore arrives in
+bursts, and a metric can be *defined but hours old*. Rather than hide that, the
+dashboard states it — see [Freshness](#freshness).
 
-It is specifically optimized for the **BMW i3** (using specific PIDs/Metrics) but can be easily adapted for other OVMS-supported vehicles.
+## Architecture
 
-## ✨ Key Features
-
-*   **TeslaMate-inspired UI**: A clean, dark-mode interface that looks great on mobile and desktop.
-*   **Passive Logging**: The logger subscribes silently to MQTT topics (`v.b.*`, `v.p.*`, etc.) without waking the car unnecessarily. It captures data only when the car pushes updates.
-*   **Drive Recording**: Automatically logs trips with detailed stats:
-    *   Efficiency (Wh/km)
-    *   Elevation & Speed Charts
-    *   Total Consumption
-    *   GPS Path on Map
-*   **Smart Cost Tracking**: Define custom electricity tariffs for specific locations (e.g., "Home", "Work"). Supports **Time-of-Use (TOU)** pricing (Peak/Off-Peak rates) for accurate charging cost calculations.
-*   **Charging Analytics**: detailed charging sessions with power curves (kW), SoC gain, and precise cost breakdown.
-*   **Real-time Dashboard**: Live status of SoC, Range, Speed, Power, and Battery/Motor temperatures.
-*   **AI Insights (Experimental)**: Integrated **Google Gemini AI** to analyze your drive efficiency and provide driving tips.
-
-## 📸 Screenshots
-
-<div align="center">
-  <h3>Real-time Dashboard & Live Map</h3>
-  <img src="https://private-user-images.githubusercontent.com/1907869/548024185-9287d329-8cb9-404e-86ec-022e0a055177.jpeg?jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbSIsImtleSI6ImtleTUiLCJleHAiOjE3NzA3ODcxMTUsIm5iZiI6MTc3MDc4NjgxNSwicGF0aCI6Ii8xOTA3ODY5LzU0ODAyNDE4NS05Mjg3ZDMyOS04Y2I5LTQwNGUtODZlYy0wMjJlMGEwNTUxNzcuanBlZz9YLUFtei1BbGdvcml0aG09QVdTNC1ITUFDLVNIQTI1NiZYLUFtei1DcmVkZW50aWFsPUFLSUFWQ09EWUxTQTUzUFFLNFpBJTJGMjAyNjAyMTElMkZ1cy1lYXN0LTElMkZzMyUyRmF3czRfcmVxdWVzdCZYLUFtei1EYXRlPTIwMjYwMjExVDA1MTMzNVomWC1BbXotRXhwaXJlcz0zMDAmWC1BbXotU2lnbmF0dXJlPTYxNzk1MTllNTFjM2Q5OGJjMTc2MmQ2NmU3ZmE1MTA2YjkyYTNiZGM5ODNhOTBkYzBhZjBiNzBmODY4NjA2ZjQmWC1BbXotU2lnbmVkSGVhZGVycz1ob3N0In0.6cTCBvOqttlOCybl_tXUSswu7EazSIEo1YRLzo6WQog" width="45%" alt="Dashboard" />
-  <img src="https://private-user-images.githubusercontent.com/1907869/548024214-8ad415ea-9d4e-4daf-8a8b-d66bf335c021.jpeg?jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbSIsImtleSI6ImtleTUiLCJleHAiOjE3NzA3ODcxMTUsIm5iZiI6MTc3MDc4NjgxNSwicGF0aCI6Ii8xOTA3ODY5LzU0ODAyNDIxNC04YWQ0MTVlYS05ZDRlLTRkYWYtOGE4Yi1kNjZiZjMzNWMwMjEuanBlZz9YLUFtei1BbGdvcml0aG09QVdTNC1ITUFDLVNIQTI1NiZYLUFtei1DcmVkZW50aWFsPUFLSUFWQ09EWUxTQTUzUFFLNFpBJTJGMjAyNjAyMTElMkZ1cy1lYXN0LTElMkZzMyUyRmF3czRfcmVxdWVzdCZYLUFtei1EYXRlPTIwMjYwMjExVDA1MTMzNVomWC1BbXotRXhwaXJlcz0zMDAmWC1BbXotU2lnbmF0dXJlPTZmNmM1ODMxZjI1ZGM0N2YzMzYzZmUwOTEzMzhhODU5ZTBkZjAxOWM0NmVmMzZlMjI5ZjMzZjgzNDQxMGIwYTQmWC1BbXotU2lnbmVkSGVhZGVycz1ob3N0In0.YKK6cQjODHXx3dEHAn72_AJbC2mWezBFbFbmIIdwlmY" width="45%" alt="Map" />
-</div>
-
-<br/>
-
-<div align="center">
-  <h3>Drive History & Charging Analytics</h3>
-  <img src="https://private-user-images.githubusercontent.com/1907869/548024236-226be862-1dea-408a-bc0f-d4960208c7a1.jpeg?jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbSIsImtleSI6ImtleTUiLCJleHAiOjE3NzA3ODcxMTUsIm5iZiI6MTc3MDc4NjgxNSwicGF0aCI6Ii8xOTA3ODY5LzU0ODAyNDIzNi0yMjZiZTg2Mi0xZGVhLTQwOGEtYmMwZi1kNDk2MDIwOGM3YTEuanBlZz9YLUFtei1BbGdvcml0aG09QVdTNC1ITUFDLVNIQTI1NiZYLUFtei1DcmVkZW50aWFsPUFLSUFWQ09EWUxTQTUzUFFLNFpBJTJGMjAyNjAyMTElMkZ1cy1lYXN0LTElMkZzMyUyRmF3czRfcmVxdWVzdCZYLUFtei1EYXRlPTIwMjYwMjExVDA1MTMzNVomWC1BbXotRXhwaXJlcz0zMDAmWC1BbXotU2lnbmF0dXJlPWRlZTRiYTI2MjQ1MzEzM2MyNjkyNDQxMTZjMjJiZTMxNjAxZmQyOTQ0OTk2MGIzNTQ3NjYzZmQyMTNiNWI1ZTImWC1BbXotU2lnbmVkSGVhZGVycz1ob3N0In0.pvG-N4UOk-BkLcEBp98SaKubZ3m6tbVvucYnn-uvorM" width="45%" alt="Drives" />
-  <img src="https://private-user-images.githubusercontent.com/1907869/548024260-dbb19bef-d231-42a4-b7d1-f85b3c8c6571.jpeg?jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbSIsImtleSI6ImtleTUiLCJleHAiOjE3NzA3ODcxMTUsIm5iZiI6MTc3MDc4NjgxNSwicGF0aCI6Ii8xOTA3ODY5LzU0ODAyNDI2MC1kYmIxOWJlZi1kMjMxLTQyYTQtYjdkMS1mODViM2M4YzY1NzEuanBlZz9YLUFtei1BbGdvcml0aG09QVdTNC1ITUFDLVNIQTI1NiZYLUFtei1DcmVkZW50aWFsPUFLSUFWQ09EWUxTQTUzUFFLNFpBJTJGMjAyNjAyMTElMkZ1cy1lYXN0LTElMkZzMyUyRmF3czRfcmVxdWVzdCZYLUFtei1EYXRlPTIwMjYwMjExVDA1MTMzNVomWC1BbXotRXhwaXJlcz0zMDAmWC1BbXotU2lnbmF0dXJlPWVhYTljMWU4ZGY2MzM5YzlhNjljNzM0MjMzMjBjM2IwNTQyN2IzMzYxN2M2YmQyNzI1ZGEyNzBlN2JkNzNlZGYmWC1BbXotU2lnbmVkSGVhZGVycz1ob3N0In0.BD7CcCcmAAEImu01LIWajADcVDjmyXF8PRsiQ-WXFp4" width="45%" alt="Charging" />
-</div>
-
-## 🏗 Architecture
-
-OVMS Mate modernizes the stack by separating data ingestion from visualization:
-
-1.  **Logger (Node.js)**: A lightweight Docker container. It connects to your OVMS MQTT broker, listens for metrics, detects state changes (Driving/Charging), and pushes clean data to the database.
-2.  **Database (Supabase)**: A PostgreSQL database that stores all telemetry, drives, and charging sessions.
-3.  **Frontend (React/Vite)**: A responsive web application (hosted on Vercel, Netlify, or locally) that visualizes the data.
+The module speaks OVMS's native **V3 protocol** (MQTT). Everything else is
+Cloudflare.
 
 ```mermaid
 graph LR
-    Car[OVMS Module] -- MQTT Push --> Broker[MQTT Broker]
-    Broker -- Subscribe --> Logger[OVMS Mate Logger]
-    Logger -- Insert --> DB[(Supabase PostgreSQL)]
-    Frontend[React Web App] -- Query --> DB
+    Car["OVMS module<br/>(in the car)"] -- "MQTT V3" --> Broker["mosquitto<br/>mqtt.ovmsmate.com"]
+    Broker -- "subscribe ovmsmate/#" --> Bridge["bridge<br/>(Node, next to broker)"]
+    Bridge -- "HTTPS + HMAC" --> Worker["Cloudflare Worker<br/>api.ovmsmate.com"]
+    Worker --> DO["Durable Object<br/>VehicleState (per car)"]
+    DO --> D1[("D1<br/>SQLite")]
+    DO --> R2[("R2<br/>raw archive")]
+    DO -- "WebSocket" --> SPA["React SPA<br/>(served by the same Worker)"]
 ```
 
-## 🚀 Getting Started
+Why this shape:
 
-### Prerequisites
+* **The module cannot do HTTPS well.** Measured on firmware 3.3.006: a plaintext
+  HTTP request takes ~500 ms, an HTTPS one 10–16 s every time, because the TLS
+  handshake dominates. High-frequency HTTPS push is not viable. MQTT is a
+  long-lived connection that pays the handshake once.
+* **The module has no crypto API.** Its JavaScript engine exposes no hashing or
+  encryption, and pure-JS AES is far too slow — so "plaintext HTTP with
+  application-layer encryption" is out.
+* **The drive/charge state machine must see every update in order.** A Durable
+  Object per vehicle gives single-threaded serialisation, co-located state, and
+  WebSocket fan-out to browsers in one place.
+* **The broker host never needs an inbound admin port.** The bridge polls
+  Cloudflare for tenant provisioning work over the same outbound HTTPS channel
+  it already uses for ingest.
 
-1.  **OVMS Module**: Installed and running in your vehicle.
-2.  **Supabase Account**: Create a free project at [supabase.com](https://supabase.com).
-3.  **Docker Environment**: A VPS, NAS (Synology/QNAP), or Raspberry Pi to run the logger.
+### Repository layout
 
-### Step 1: Database Setup
+| Path | What it is |
+|---|---|
+| `worker/` | The Cloudflare Worker: API, auth, ingest, trip detection, the `VehicleState` Durable Object |
+| `bridge/` | Node service that runs next to the broker: batches metrics to the Worker, applies provisioning jobs |
+| `services/` | Frontend data layer: typed API client, adapters, session context |
+| `components/` | React UI |
+| `migrations/` | D1 schema (`0001_init.sql`, `0002_beta_access.sql`) |
+| `scripts/migrate-supabase.mjs` | One-off import of the legacy Supabase data |
+| `supabase_schema.sql` | The retired schema, kept only as a migration reference |
 
-1.  Go to your Supabase Project -> **SQL Editor**.
-2.  Copy the content of `supabase_schema.sql` from this repository and run it. This creates the necessary tables (`telemetry`, `drives`, `charges`).
+## Freshness
 
-### Step 2: Configuration
+The i3's OBD-II gateway sleeps when the car is locked. `xi3.s.pollermode` says
+what the module can currently see:
 
-Create a `.env` file in the root directory (copy from `.env.example`):
+| Mode | Meaning |
+|---|---|
+| 0 | Car asleep, no OBD-II traffic |
+| 1 | OBD-II awake, traffic seen |
+| 2 | Ready to drive or driving |
+| 3 | Charging |
 
-```bash
-cp .env.example .env
+When the mode is 0 the dashboard shows the last known values behind an explicit
+"数据已过期" banner and labels derived badges "最后已知", instead of presenting
+them as live.
+
+One trap worth knowing about: `xi3.s.age` ("minutes since we last got data") is
+a **retained** metric. The module publishes `0Min` and then stops updating it,
+so a snapshot taken an hour after the car fell asleep still reports an age of
+zero. The API therefore reports the age as *unknown* whenever the car is not
+live, rather than repeating a number that has stopped advancing.
+
+## Closed beta
+
+Registration is open, but an account grants nothing on its own: minting MQTT
+credentials is gated behind a human review.
+
+1. Register and sign in. (Unverified accounts can sign in — see the mail note
+   below — but every data endpoint returns `403 email_not_verified`.)
+2. Submit a beta application with your car, module and a contact method.
+3. An administrator approves it in the **Review** tab. If your address is still
+   unverified, approving returns a one-time verification link to hand over.
+4. Add a vehicle, copy the generated OVMS commands into the module console, and
+   data starts flowing.
+
+Administrators are listed in the `ADMIN_EMAILS` Worker variable — deliberately
+not a database column, so the role cannot be escalated into by editing a row.
+
+## Setting up the module
+
+Adding a vehicle in the UI generates a block of commands. Paste them into the
+module's web console or SSH shell one line at a time:
+
+```
+config set server.v3 server mqtt.ovmsmate.com
+config set server.v3 port 18884
+config set server.v3 tls no
+config set server.v3 user <generated username>
+config set server.v3 password <generated password>
+config set server.v3 topic.prefix ovmsmate/<tenant>/
+config set server.v3 updatetime.on 3
+config set server.v3 updatetime.charging 10
+config set server.v3 updatetime.awake 30
+config set server.v3 updatetime.idle 600
+config set server.v3 updatetime.immediately yes
+config set server.v3 metrics.immediately v.p.speed,v.b.power,...
+server v3 start
 ```
 
-Edit `.env` with your credentials:
+Two things that cost time if you get them wrong:
 
-```ini
-# OVMS MQTT Credentials
-OVMS_ID=YourVehicleID
-OVMS_USER=YourVehicleID
-OVMS_PASS=YourSecretPassword
-OVMS_SERVER=dexters-web.de (or your broker IP)
+* The V3 password lives at **`password/server.v3`**, not `server.v3 password`.
+* `updatetime.keepalive` defaults to 1740 s, so the broker's `max_keepalive`
+  must be at least that or the module is disconnected right after connecting.
 
-# Supabase Credentials (Found in Project Settings -> API)
-VITE_SUPABASE_URL=https://your-project.supabase.co
-VITE_SUPABASE_ANON_KEY=your-supabase-anon-key-starts-with-ey...
+## Deploying
 
-# Optional: Google Gemini API for AI Analysis
-API_KEY=AIzaSy...
-```
+### Cloudflare
 
-### Step 3: Run the Logger (Docker)
-
-The logger needs to run continuously to collect data.
-
-```bash
-docker-compose up -d --build
-```
-
-### Step 4: Run the Frontend
-
-You can deploy the frontend to **Vercel** (recommended for free SSL/hosting) or run it locally.
-
-**Local Development:**
 ```bash
 npm install
-npm run dev
+npx wrangler d1 migrations apply ovmsmate --remote
+npx wrangler secret put PASSWORD_PEPPER     # 32+ random bytes
+npx wrangler secret put DATA_KEY            # base64 of 32 random bytes
+npx wrangler secret put INGEST_HMAC_KEY     # shared with the bridge
+npm run build && npx wrangler deploy
 ```
 
-**Vercel Deployment:**
-1.  Push your code to GitHub.
-2.  Import project into Vercel.
-3.  Add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and `API_KEY` to Vercel Environment Variables.
+`wrangler.toml` holds the bindings and the non-secret configuration:
+`ADMIN_EMAILS`, `PASSWORD_ITERATIONS`, and `MQTT_PUBLIC_HOST` / `_PORT` / `_TLS`
+— the last three exist so the endpoint handed to modules can be switched between
+clear text and TLS without a code change.
 
-## ☕ Support the Project
+### Broker host
 
-This project is free and open-source. If you find it useful for monitoring your EV, consider buying me a coffee! It helps keep the updates coming.
+A dedicated mosquitto instance plus the bridge, both under systemd. The bridge
+is bundled to a single dependency-free file:
 
-<a href="https://www.paypal.com/paypalme/dicsonpan" target="_blank">
-  <img src="https://www.paypalobjects.com/en_US/i/btn/btn_donateCC_LG.gif" alt="Donate with PayPal" />
-</a>
+```bash
+cd bridge && npm install && node build.mjs
+# copy dist/bridge.cjs to /opt/ovmsmate/bridge/, then:
+systemctl restart ovmsmate-bridge
+```
 
-**PayPal**: dicsonpan@gmail.com
+Its environment (`/etc/ovmsmate/bridge.env`) supplies `MQTT_BRIDGE_USER`,
+`MQTT_BRIDGE_PASS`, `API_BASE`, `INGEST_HMAC_KEY` and the paths to the mosquitto
+password file. Tenant credentials are created and deleted by the bridge from
+jobs the Worker queues, so no admin port is exposed.
 
-## 🤝 Contributing
+The bridge retries every request three times with a short per-attempt timeout
+and re-signs each attempt, because the broker host reaches Cloudflare over a
+long, lossy path (terminated in LAX; roughly one request in five times out).
+Ingest is idempotent, so a retry of a batch that already landed is recognised as
+a duplicate rather than rejected.
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+## Known limitations
 
-## 📄 License
+**The module cannot connect to our broker over TLS.** Its TLS stack rejects
+every certificate chain we can issue — Let's Encrypt and ZeroSSL were both
+tried, with and without a self-signed root appended, at full chain and at leaf
+only. RSA versus ECDSA, chain size, SNI and keepalive were each ruled out by
+measurement; the module reaches `digicert.com` and `amazon.com` fine. The
+internal test therefore runs over **clear text on port 18884**, which means MQTT
+passwords cross the public internet unencrypted. Credentials will be rotated
+before the service opens.
+
+**Transactional mail does not work on the Workers Free plan.** Cloudflare only
+delivers to addresses already verified in the account, so registration and
+password-reset mails fail for everyone. The beta flow works around it with
+administrator-issued verification links; a password reset still needs an
+administrator. Upgrading to Workers Paid fixes both, and also allows
+`PASSWORD_ITERATIONS` to go back to the OWASP-recommended 600,000.
+
+**The broker host → Cloudflare path is slow and lossy.** Ingest is batched and
+retried, so nothing is lost, but expect a few seconds of latency.
+
+**Historical telemetry is aggregated, not raw.** `telemetry_samples` keeps 14
+days; `telemetry_1m` keeps two years. Charts read the minute aggregates.
+
+**Write volume is the first ceiling you will hit.** One vehicle produces roughly
+11,000 samples a day, plus a `telemetry_latest` upsert and a minute bucket per
+batch — about 24,000 D1 row writes per day. Workers Free allows 100,000, so a
+handful of vehicles fits and a fleet does not. Storage is comfortable by
+comparison (~65 MB projected for one vehicle against a 500 MB Free database
+cap).
+
+**Default tariff rate and currency are device-local.** Charging *locations* live
+in the database; the fallback rate used when no location matches is kept in
+`localStorage`, since the server has nowhere to put a per-user default.
+
+## Migrating from the old Supabase deployment
+
+```bash
+SUPABASE_URL=... SUPABASE_ANON_KEY=... D1_VEHICLE_ID=<uuid> \
+  node scripts/migrate-supabase.mjs --dry-run     # prints row counts first
+node scripts/migrate-supabase.mjs --out=./migration-out
+for f in migration-out/*.sql; do
+  npx wrangler d1 execute ovmsmate --remote --file="$f"
+done
+```
+
+Drives and charges carry over with their routes and power curves. Drive
+trajectories are capped at 400 points each (the read endpoint already downsamples
+to 2,000, and some legacy drives carried 70,000), telemetry becomes minute
+aggregates, and only the last 14 days of raw samples are imported because that
+table is swept on a 14-day retention policy. Every statement is
+`ON CONFLICT DO NOTHING`, so re-running is safe.
+
+## Development
+
+```bash
+npm install
+npm run dev                 # Vite dev server
+npx tsc --noEmit            # frontend types
+npx tsc -p tsconfig.worker.json --noEmit
+cd bridge && npx tsc -p tsconfig.json --noEmit
+```
+
+## License
 
 Distributed under the MIT License.

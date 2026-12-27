@@ -6,10 +6,15 @@ import { fetchCharges } from '../services/dataService';
 import { calculateSessionCost } from '../services/costCalculator';
 
 interface ChargingStatsProps {
+  vehicleId: string;
   config: OvmsConfig;
 }
 
-const ChargingStats: React.FC<ChargingStatsProps> = ({ config }) => {
+/** How many sessions to pull, and how many get a power curve. */
+const PAGE_SIZE = 50;
+const CHART_COUNT = 50;
+
+const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
   const getToday = () => new Date().toISOString().split('T')[0];
   const getFirstDayOfMonth = () => {
     const d = new Date();
@@ -24,26 +29,37 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ config }) => {
 
   const [charges, setCharges] = useState<ChargeSession[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // Filter States
-  const [startDate, setStartDate] = useState(getFirstDayOfMonth());
+  // Filter States. Default to the last year rather than the current month, for
+  // the same reason as the drive list: an empty first screen hides the history.
+  const [startDate, setStartDate] = useState(getMonthsAgo(12));
   const [endDate, setEndDate] = useState(getToday());
 
   // Initial Load
   useEffect(() => {
     loadCharges(startDate, endDate);
-  }, []);
+  }, [vehicleId]);
 
   const loadCharges = async (start: string, end: string) => {
     setLoading(true);
-    const newCharges = await fetchCharges({
-      limit: 10000,
-      offset: 0,
-      startDate: start || undefined,
-      endDate: end || undefined
-    });
-    setCharges(newCharges);
-    setLoading(false);
+    setError(null);
+    try {
+      const newCharges = await fetchCharges({
+        vehicleId,
+        limit: PAGE_SIZE,
+        offset: 0,
+        startDate: start || undefined,
+        endDate: end || undefined,
+        withCharts: CHART_COUNT,
+      });
+      setCharges(newCharges);
+    } catch (err) {
+      setCharges([]);
+      setError(err instanceof Error ? err.message : '加载充电记录失败');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleFilter = () => loadCharges(startDate, endDate);
@@ -161,11 +177,19 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ config }) => {
 
       <div className="flex justify-between items-center px-1">
         <span className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">
-            Recent Sessions
+            Recent Sessions{charges.length >= PAGE_SIZE ? ` (上限 ${PAGE_SIZE})` : ''}
         </span>
       </div>
-      
-      {charges.length === 0 && !loading && (
+
+      {error && (
+        <div className="bg-red-950/50 border border-red-500/40 text-red-200 text-sm rounded-lg p-3">
+          {error}
+        </div>
+      )}
+
+      {loading && <div className="text-center text-slate-500 py-8 text-sm">加载中…</div>}
+
+      {charges.length === 0 && !loading && !error && (
         <div className="bg-slate-800/50 border border-dashed border-slate-700 rounded-xl p-10 text-center text-slate-500 text-sm">
           No charge sessions found.
         </div>
