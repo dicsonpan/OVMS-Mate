@@ -443,6 +443,44 @@ export async function handleLatest(
   const found = await requireVehicle(env, auth.user, vehicleId);
   if ('response' in found) return found.response;
 
+  // Prefer the Durable Object's in-memory snapshot. `telemetry_latest` is
+  // written with elision (and stops being written at all when the D1 Free daily
+  // write quota is exhausted), so it can be a minute -- or hours -- behind the
+  // state the WebSocket stream already shows. REST is the safety-net poll; it
+  // must not contradict the stream.
+  try {
+    const stub = env.VEHICLE_STATE.get(env.VEHICLE_STATE.idFromName(found.vehicle.id));
+    const res = await stub.fetch('https://do/latest');
+    if (res.ok) {
+      const body = (await res.json()) as {
+        snapshot?: Record<string, unknown> & { ts?: number; raw?: Record<string, string> };
+        freshness?: unknown;
+        status?: unknown;
+      };
+      if (body.snapshot?.ts) {
+        const snap = body.snapshot;
+        return json({
+          latest: {
+            ...snap,
+            ts_ms: snap.ts,
+            // snake_case aliases for the old adapter's fallback columns
+            soc: snap.soc, range_est_km: snap.rangeEstKm, odometer_km: snap.odometerKm,
+            speed_kmh: snap.speedKmh, power_kw: snap.powerKw, voltage_v: snap.voltageV,
+            current_a: snap.currentA, voltage_12v: snap.voltage12v,
+            temp_battery: snap.tempBattery, temp_ambient: snap.tempAmbient,
+            temp_cabin: snap.tempCabin, charge_power_kw: snap.chargePowerKw,
+            lat: snap.lat, lng: snap.lng,
+          },
+          metrics: snap.raw ?? {},
+          freshness: body.freshness,
+          status: body.status,
+        });
+      }
+    }
+  } catch {
+    /* D1 below is a complete fallback */
+  }
+
   const row = await env.DB.prepare(
     `SELECT * FROM telemetry_latest WHERE vehicle_id = ?1`,
   )
