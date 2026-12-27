@@ -16,7 +16,7 @@ const CopyableLink: React.FC<{ link: string; label: string }> = ({ link, label }
   return (
     <div className="bg-slate-900/70 border border-slate-700 rounded-lg p-3 space-y-2">
       <div className="text-xs text-slate-400">{label}</div>
-      <div className="font-mono text-[11px] text-slate-200 break-all">{link}</div>
+      <div className="font-mono text-[0.6875rem] text-slate-200 break-all">{link}</div>
       <button
         onClick={() => {
           void navigator.clipboard?.writeText(link);
@@ -149,7 +149,7 @@ const AdminPanel: React.FC = () => {
                 </div>
               </div>
               {!app.email_verified_at && (
-                <span className="text-[10px] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-full font-bold shrink-0">
+                <span className="text-[0.625rem] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-full font-bold shrink-0">
                   邮箱未验证
                 </span>
               )}
@@ -218,7 +218,7 @@ const AdminPanel: React.FC = () => {
             >
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-bold text-white truncate">{u.email}</div>
-                <div className="text-[11px] text-slate-500">
+                <div className="text-[0.6875rem] text-slate-500">
                   {u.email_verified_at ? '已验证' : '未验证'} · 车辆 {u.vehicles} 台 · 内测{' '}
                   {u.beta_status ?? '未申请'}
                 </div>

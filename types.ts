@@ -110,6 +110,14 @@ export interface TelemetryData {
   locationName?: string; // v.p.location
   gpsSats?: number;
   gpsQuality?: number; // v.p.gpssq
+  /**
+   * Whether the module currently has a GNSS fix.
+   *
+   * False means the module cannot see enough satellites to give a position, so
+   * `latitude` / `longitude` are zero and the UI must not draw a map pin. The
+   * server clears them rather than letting a stale coordinate through.
+   */
+  gpsFix?: boolean;
   
   // Status (v.e.*)
   gear?: string;

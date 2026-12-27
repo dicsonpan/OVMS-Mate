@@ -450,6 +450,13 @@ export async function handleLatest(
   if (!row) return json({ latest: null });
 
   const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : {};
+  // Read the fix state back out of the stored metric map. `v.p.gpslock` is what
+  // `buildSnapshot` gates the position on, so reporting it here keeps the REST
+  // endpoint and the WebSocket stream telling the same story.
+  const lockRaw = typeof payload['v.p.gpslock'] === 'string' ? payload['v.p.gpslock'] : undefined;
+  const gpsLock =
+    lockRaw === undefined ? null : /^(yes|true|on|1)$/i.test(lockRaw.trim()) ? true : false;
+  const sats = parseFloat(payload['v.p.satcount'] ?? '');
   return json({
     latest: row,
     metrics: payload,
@@ -464,7 +471,9 @@ export async function handleLatest(
       soc: null, socActual: null, rangeEstKm: null, odometerKm: null, speedKmh: null,
       powerKw: null, voltageV: null, currentA: null, voltage12v: null,
       tempBattery: null, tempAmbient: null, tempCabin: null,
-      charging: false, chargePowerKw: null, lat: null, lng: null, elevationM: null,
+      charging: false, chargePowerKw: null,
+      gpsLock, satCount: Number.isFinite(sats) ? sats : null,
+      lat: null, lng: null, elevationM: null,
       raw: payload,
     }),
   });

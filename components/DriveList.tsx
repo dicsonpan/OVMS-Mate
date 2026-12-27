@@ -123,19 +123,19 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
       {/* SUMMARY HEADER */}
       <div className="grid grid-cols-3 gap-3">
          <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 shadow-lg flex flex-col items-center justify-center">
-             <div className="text-[10px] text-slate-500 uppercase font-bold tracking-wider mb-1">Total Distance</div>
+             <div className="text-[0.625rem] text-slate-500 uppercase font-bold tracking-wider mb-1">Total Distance</div>
              <div className="text-2xl font-bold text-white tracking-tight">
                 {summary.distance.toFixed(1)} <span className="text-xs font-normal text-slate-400">km</span>
              </div>
          </div>
          <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 shadow-lg flex flex-col items-center justify-center">
-             <div className="text-[10px] text-slate-500 uppercase font-bold tracking-wider mb-1">Total Duration</div>
+             <div className="text-[0.625rem] text-slate-500 uppercase font-bold tracking-wider mb-1">Total Duration</div>
              <div className="text-2xl font-bold text-white tracking-tight">
                 {formatDurationHHMM(summary.duration)} <span className="text-xs font-normal text-slate-400">h:m</span>
              </div>
          </div>
          <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 shadow-lg flex flex-col items-center justify-center">
-             <div className="text-[10px] text-slate-500 uppercase font-bold tracking-wider mb-1">Total Energy</div>
+             <div className="text-[0.625rem] text-slate-500 uppercase font-bold tracking-wider mb-1">Total Energy</div>
              <div className="text-2xl font-bold text-white tracking-tight">
                 {summary.energy.toFixed(1)} <span className="text-xs font-normal text-slate-400">kWh</span>
              </div>
@@ -179,7 +179,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
 
       <div className="flex justify-between items-end px-1">
         <h3 className="text-xl font-bold text-white">Drives Log</h3>
-        <span className="text-[10px] text-slate-500 uppercase tracking-widest font-bold mb-1">
+        <span className="text-[0.625rem] text-slate-500 uppercase tracking-widest font-bold mb-1">
             {drives.length} records loaded
             {drives.length >= PAGE_SIZE ? ` (上限 ${PAGE_SIZE})` : ''}
         </span>
@@ -234,7 +234,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
           <div className="grid grid-cols-3 gap-4 mb-8">
              {/* Distance */}
              <div className="bg-slate-900/40 rounded-xl p-4 border border-slate-700/50 flex flex-col justify-center">
-                <div className="text-[11px] text-slate-500 uppercase font-bold tracking-wider mb-1">Distance</div>
+                <div className="text-[0.6875rem] text-slate-500 uppercase font-bold tracking-wider mb-1">Distance</div>
                 <div className="text-2xl font-bold text-white">
                   {drive.distance.toFixed(1)} <span className="text-sm font-normal text-slate-400">km</span>
                 </div>
@@ -242,7 +242,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
 
              {/* Duration */}
              <div className="bg-slate-900/40 rounded-xl p-4 border border-slate-700/50 flex flex-col justify-center">
-                <div className="text-[11px] text-slate-500 uppercase font-bold tracking-wider mb-1">Duration</div>
+                <div className="text-[0.6875rem] text-slate-500 uppercase font-bold tracking-wider mb-1">Duration</div>
                 <div className="text-2xl font-bold text-white">
                   {Math.round(drive.duration)} <span className="text-sm font-normal text-slate-400">min</span>
                 </div>
@@ -250,7 +250,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
 
              {/* Energy */}
              <div className="bg-slate-900/40 rounded-xl p-4 border border-slate-700/50 flex flex-col justify-center">
-                <div className="text-[11px] text-slate-500 uppercase font-bold tracking-wider mb-1">Energy</div>
+                <div className="text-[0.6875rem] text-slate-500 uppercase font-bold tracking-wider mb-1">Energy</div>
                 <div className="text-2xl font-bold text-white">
                   {drive.consumption.toFixed(2)} <span className="text-sm font-normal text-slate-400">kWh</span>
                 </div>
@@ -260,7 +260,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
           {/* SPEED CHART */}
           <div className="relative h-24 w-full mb-6 bg-slate-900/20 rounded-xl border border-slate-700/30 overflow-hidden">
              {/* Average Speed Overlay */}
-            <div className="absolute top-3 left-4 z-10 bg-slate-900/80 px-2 py-1 rounded text-[10px] text-slate-300 backdrop-blur-sm border border-slate-700">
+            <div className="absolute top-3 left-4 z-10 bg-slate-900/80 px-2 py-1 rounded text-[0.625rem] text-slate-300 backdrop-blur-sm border border-slate-700">
                Avg Speed: {(drive.distance / (drive.duration/60)).toFixed(1)} km/h
             </div>
 

@@ -238,6 +238,17 @@ const Shell: React.FC = () => {
                 <div className="absolute inset-0 bg-transparent cursor-pointer z-20" />
               </div>
             )}
+
+            {telemetry && telemetry.latitude === 0 && (
+              <div className="bg-slate-800 rounded-xl p-4 border border-slate-700 text-center">
+                <p className="text-sm text-slate-400">暂无定位数据</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  {telemetry.gpsSats !== undefined
+                    ? `模块当前看不到卫星（${telemetry.gpsSats} 颗），无法给出位置`
+                    : '模块未上报 GPS 定位状态，无法给出位置'}
+                </p>
+              </div>
+            )}
           </div>
         );
 
@@ -247,8 +258,15 @@ const Shell: React.FC = () => {
             {telemetry && telemetry.latitude !== 0 ? (
               <LiveMap telemetry={telemetry} activeDrive={selectedDrive} />
             ) : (
-              <div className="h-full flex items-center justify-center text-slate-500 text-sm">
-                暂无位置数据
+              <div className="h-full flex flex-col items-center justify-center gap-2 text-slate-500 text-sm px-6 text-center">
+                <span>暂无位置数据</span>
+                {telemetry && (
+                  <span className="text-xs text-slate-600">
+                    {telemetry.gpsSats !== undefined
+                      ? `模块当前看不到卫星（${telemetry.gpsSats} 颗）`
+                      : '模块未上报 GPS 定位状态'}
+                  </span>
+                )}
               </div>
             )}
           </div>

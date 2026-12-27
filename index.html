@@ -31,6 +31,30 @@
         color: #f1f5f9; /* slate-100 */
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       }
+
+      /*
+       * Phone scale.
+       *
+       * The UI was laid out at a comfortable desktop size and is almost always
+       * used on a phone, where it reads too large. Scaling the *root* font size
+       * rather than zooming the body is deliberate: Tailwind expresses every
+       * spacing, sizing and type utility in rem, so one declaration rescales
+       * the whole interface in proportion, and `100vh` / `100%` layouts (the
+       * bottom nav, the full-screen map) keep fitting the viewport instead of
+       * being letterboxed the way a `zoom` or `transform: scale` would.
+       *
+       * The arbitrary text sizes were converted from px to rem for the same
+       * reason -- they would otherwise have been the only thing left behind.
+       *
+       * 16px * 0.85 = 13.6px. Scoped to narrow screens so a desktop window is
+       * unchanged.
+       */
+      @media (max-width: 768px) {
+        html {
+          font-size: 85%;
+        }
+      }
+
       /* Leaflet map fix for dark mode integration */
       .leaflet-container {
         background-color: #0f172a;

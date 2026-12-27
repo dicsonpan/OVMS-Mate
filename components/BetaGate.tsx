@@ -165,7 +165,7 @@ const BetaGate: React.FC = () => {
                 className={inputClass}
                 placeholder="例如 OVMS v3 / 3.3.006"
               />
-              <p className="text-[11px] text-slate-500 mt-1">
+              <p className="text-[0.6875rem] text-slate-500 mt-1">
                 可以在模块控制台的 Status 页面看到版本号。
               </p>
             </div>

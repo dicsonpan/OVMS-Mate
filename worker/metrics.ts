@@ -76,17 +76,17 @@ export function buildSnapshot(
   ts: number,
   prevRaw: Record<string, string> = {},
 ): Snapshot {
-  const raw: Record<string, string> = { ...prevRaw };
+  const merged: Record<string, string> = { ...prevRaw };
   for (const m of metrics) {
     if (!m || typeof m.n !== 'string') continue;
     // Guard against a malformed or hostile topic segment.
     if (m.n.length > 128 || !/^[A-Za-z0-9._-]+$/.test(m.n)) continue;
     if (typeof m.v !== 'string' || m.v.length > 512) continue;
-    raw[m.n] = m.v;
+    merged[m.n] = m.v;
   }
 
   const p: Record<string, ParsedValue> = {};
-  for (const k of Object.keys(raw)) p[k] = parseMetricValue(raw[k]);
+  for (const k of Object.keys(merged)) p[k] = parseMetricValue(merged[k]);
 
   const pollerMode = num(p['xi3.s.pollermode']);
   const ageMin = num(p['xi3.s.age']);
@@ -107,6 +107,36 @@ export function buildSnapshot(
     stdCharging === true ||
     (stateStr !== null && /charg/i.test(stateStr) && !/not\s*charg/i.test(stateStr)) ||
     (plugConnected === true && (pilotA ?? 0) > 0 && (powerKw ?? 0) < -0.1);
+
+  // GPS.
+  //
+  // `v.p.gpslock` is the only honest signal for whether a position exists. The
+  // latitude/longitude metrics are *not*: the module leaves its last value in
+  // place after the receiver loses lock, and because OVMS only publishes
+  // changed metrics, a carried-forward coordinate would otherwise be
+  // rebroadcast indefinitely and drawn as the car's current location.
+  //
+  // An absent `v.p.gpslock` is treated as "no fix" rather than "unknown",
+  // because the module omits the metric entirely when it cannot see any
+  // satellites -- measured on this car: `location status` reports
+  // "0.000000,0.000000 (without GPS lock)" while `v.p.latitude` still holds a
+  // plausible-looking value.
+  const gpsLock = bool(p['v.p.gpslock']);
+  const hasFix = gpsLock === true;
+  const satCount = num(p['v.p.satcount']);
+
+  const raw: Record<string, string> = { ...merged };
+  if (!hasFix) {
+    // Drop the stale coordinates rather than letting them ride along in `raw`,
+    // which the UI reads directly. Otherwise the map would still pin a
+    // position the module cannot actually see.
+    delete raw['v.p.latitude'];
+    delete raw['v.p.longitude'];
+    delete raw['v.p.altitude'];
+    delete raw['v.p.location'];
+    delete raw['v.p.gpsspeed'];
+    delete raw['v.p.direction'];
+  }
 
   return {
     ts,
@@ -134,9 +164,11 @@ export function buildSnapshot(
     charging,
     chargePowerKw: charging ? (powerKw === null ? null : Math.abs(powerKw)) : null,
 
-    lat: num(p['v.p.latitude']),
-    lng: num(p['v.p.longitude']),
-    elevationM: num(p['v.p.altitude']),
+    gpsLock,
+    satCount,
+    lat: hasFix ? num(p['v.p.latitude']) : null,
+    lng: hasFix ? num(p['v.p.longitude']) : null,
+    elevationM: hasFix ? num(p['v.p.altitude']) : null,
     raw,
   };
 }
@@ -174,9 +206,16 @@ export function freshness(s: Snapshot, nowMs = Date.now()): {
   live: boolean;
   reason: string;
   ageSeconds: number | null;
+  /** True only when the module reports a GNSS fix. */
+  gpsFix: boolean;
+  /** Satellites in view when the module reports it, else null. */
+  satCount: number | null;
 } {
+  const gpsFix = s.gpsLock === true;
+  const satCount = s.satCount ?? null;
+
   if (s.v3Connected === false) {
-    return { live: false, reason: '模块未连接服务器', ageSeconds: null };
+    return { live: false, reason: '模块未连接服务器', ageSeconds: null, gpsFix, satCount };
   }
 
   if (isLive(s)) {
@@ -184,17 +223,26 @@ export function freshness(s: Snapshot, nowMs = Date.now()): {
       s.dataAgeS !== null
         ? s.dataAgeS
         : Math.max(0, Math.round((nowMs - s.ts) / 1000));
-    return { live: true, reason: '车辆在线', ageSeconds };
+    return { live: true, reason: '车辆在线', ageSeconds, gpsFix, satCount };
   }
 
-  if (s.pollerMode === 0) return { live: false, reason: '车辆已休眠，OBD 无数据', ageSeconds: null };
-  return { live: false, reason: '车辆无响应', ageSeconds: null };
+  if (s.pollerMode === 0) {
+    return { live: false, reason: '车辆已休眠，OBD 无数据', ageSeconds: null, gpsFix, satCount };
+  }
+  return { live: false, reason: '车辆无响应', ageSeconds: null, gpsFix, satCount };
 }
 
 /**
  * The subset of metrics that should be pushed immediately by the module
  * (`server.v3 metrics.immediately`). Kept here so the onboarding instructions
  * and the code agree.
+ *
+ * `v.p.gpslock` and `v.p.satcount` matter here for a reason that is easy to
+ * miss: the position gate in `buildSnapshot` depends on them. Without
+ * `v.p.gpslock` in this list, a module that has just acquired a fix publishes
+ * its coordinates on the next scheduled update rather than at once, and one
+ * that has just lost the fix keeps the old coordinates in our merged metric
+ * map until something else flushes it.
  */
 export const IMMEDIATE_METRICS = [
   'v.p.speed',
@@ -211,4 +259,6 @@ export const IMMEDIATE_METRICS = [
   'v.d.*',
   'v.p.latitude',
   'v.p.longitude',
+  'v.p.gpslock',
+  'v.p.satcount',
 ];

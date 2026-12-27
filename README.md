@@ -95,6 +95,26 @@ so a snapshot taken an hour after the car fell asleep still reports an age of
 zero. The API therefore reports the age as *unknown* whenever the car is not
 live, rather than repeating a number that has stopped advancing.
 
+## Position
+
+A position is only reported when the module says it has a GNSS fix
+(`v.p.gpslock`). That gate is not paranoia: the module leaves its last
+coordinates in the metric table after the receiver loses lock, and because OVMS
+only publishes *changed* metrics, a carried-forward coordinate would otherwise
+be rebroadcast forever and drawn as the car's current location.
+
+The failure mode is easy to hit. On this car `location status` reported
+`0.000000,0.000000 (without GPS lock)` while `v.p.latitude` still held a
+plausible-looking Shanghai coordinate — so the dashboard showed a confident map
+pin for a position the module could not see. With no fix the API now returns
+`null` coordinates and `freshness.gpsFix: false`, and the UI says so instead of
+drawing a pin.
+
+Note that the module omits `v.p.gpslock` entirely when it cannot see any
+satellites, so an absent metric is treated as "no fix" rather than "unknown".
+`v.p.gpslock` and `v.p.satcount` are in `IMMEDIATE_METRICS` so a fix arriving
+or dropping is pushed at once rather than waiting for the next scheduled update.
+
 ## Closed beta
 
 Registration is open, but an account grants nothing on its own: minting MQTT
@@ -132,11 +152,15 @@ config set server.v3 metrics.immediately v.p.speed,v.b.power,...
 server v3 start
 ```
 
-Two things that cost time if you get them wrong:
+Three things that cost time if you get them wrong:
 
 * The V3 password lives at **`password/server.v3`**, not `server.v3 password`.
 * `updatetime.keepalive` defaults to 1740 s, so the broker's `max_keepalive`
   must be at least that or the module is disconnected right after connecting.
+* The generated `metrics.immediately` list must include **`v.p.gpslock`**.
+  Without it the position gate has nothing to read: a fix that arrives or drops
+  is not pushed until the next scheduled update, so the dashboard keeps showing
+  the previous answer. See [Position](#position).
 
 ## Deploying
 
@@ -202,12 +226,30 @@ retried, so nothing is lost, but expect a few seconds of latency.
 **Historical telemetry is aggregated, not raw.** `telemetry_samples` keeps 14
 days; `telemetry_1m` keeps two years. Charts read the minute aggregates.
 
-**Write volume is the first ceiling you will hit.** One vehicle produces roughly
-11,000 samples a day, plus a `telemetry_latest` upsert and a minute bucket per
-batch — about 24,000 D1 row writes per day. Workers Free allows 100,000, so a
-handful of vehicles fits and a fleet does not. Storage is comfortable by
-comparison (~65 MB projected for one vehicle against a 500 MB Free database
-cap).
+**Write volume is thinned, not just retained.** The module pushes a batch every
+two seconds whether or not anything changed — measured on the live car, 1,490 of
+one day's samples landed in a single hour while the car was asleep, every one of
+them carrying the same SoC, power and speed. Written naively that is ~88,000 D1
+row writes a day per vehicle, which is most of the 100,000 Workers Free ceiling
+before storage is even considered.
+
+The Durable Object therefore writes `telemetry_samples` and `telemetry_latest`
+only when a quantised fingerprint of what those tables actually store has
+changed, or when a heartbeat has elapsed (5 min and 1 min respectively). A
+simulated day — 20 h parked, 1 h driving, 3 h charging — drops from 87,840 row
+writes to 10,466, an 8.4× reduction.
+
+Three things are deliberately *not* thinned, because they are what the thinning
+is trying to protect:
+
+* the drive/charge state machine still sees every batch, so detection, power
+  integration and trip boundaries are unchanged;
+* `telemetry_1m` still aggregates every batch, so the charts lose nothing;
+* the R2 archive still records every metric at full resolution, so nothing is
+  irrecoverable.
+
+The per-batch `payload` delta was also dropped from `telemetry_samples`: no API
+reads it, and R2 holds the same record at full fidelity.
 
 **Default tariff rate and currency are device-local.** Charging *locations* live
 in the database; the fallback rate used when no location matches is kept in

@@ -34,10 +34,142 @@ interface Meta {
   archiveSeq: number;
 }
 
+/**
+ * Bookkeeping for write elision. Persisted so a Durable Object restart does not
+ * turn a throttled stream back into a full-rate one.
+ */
+interface WriteGate {
+  lastSampleKey: string | null;
+  lastSampleMs: number;
+  lastLatestKey: string | null;
+  lastLatestMs: number;
+  lastOdoKm: number | null;
+}
+
 const ARCHIVE_FLUSH_ROWS = 2000;
+
+/**
+ * Write-elision thresholds.
+ *
+ * These exist because the module pushes a batch roughly every two seconds
+ * whether or not anything changed: measured on the live car, 1,490 of today's
+ * samples landed in a single hour while the car was asleep (`pollermode` 0) and
+ * every one of them carried the same SoC, power and speed. At that rate one
+ * vehicle costs ~86,000 D1 row writes a day against a 100,000 Free-plan
+ * ceiling, so a fleet cannot fit even before storage is considered.
+ *
+ * The values below are deliberately conservative: anything genuinely moving is
+ * still written at full rate, and only a parked car is thinned.
+ */
+const SAMPLE_HEARTBEAT_MS = 300_000; // a quiet car still leaves a trail every 5 min
+const LATEST_HEARTBEAT_MS = 60_000; // the dashboard's hot row refreshes at least 1/min
+
+/**
+ * How coarsely each stored field is quantised when deciding "did this change?".
+ *
+ * Quantisation rather than exact comparison is the point: a parked i3 keeps
+ * publishing a 12 V rail that wobbles between 12.67 and 12.75, so exact
+ * equality would still produce a row every two seconds. The steps are chosen
+ * to be below what any chart or badge can show.
+ */
+const QUANTUM: Record<string, number> = {
+  soc: 0.5,
+  socActual: 0.5,
+  powerKw: 0.05,
+  voltageV: 1,
+  currentA: 0.2,
+  speedKmh: 0.5,
+  odometerKm: 0.05,
+  rangeEstKm: 1,
+  tempBattery: 0.5,
+  tempAmbient: 0.5,
+  tempCabin: 0.5,
+  voltage12v: 0.2,
+  chargePowerKw: 0.05,
+  pilotA: 0.5,
+  lat: 0.0001,
+  lng: 0.0001,
+  elevationM: 2,
+};
+
+/**
+ * A compact fingerprint of everything `telemetry_samples` actually stores.
+ *
+ * Two snapshots with the same key would produce two rows that differ only in
+ * `ts_ms`, so the second one is not worth a write. Note this is *not* the
+ * state machine's input: `step()` still sees every batch, so drive and charge
+ * detection, power integration and the minute aggregates are unaffected. Only
+ * storage is thinned.
+ */
+function sampleKey(s: Snapshot, pilotA: number | null): string {
+  const q = (v: number | null, field: string): string => {
+    if (v === null) return '~';
+    const step = QUANTUM[field];
+    return step ? String(Math.round(v / step)) : String(v);
+  };
+  return [
+    s.pollerMode ?? '~',
+    s.carAwake ? 1 : 0,
+    s.charging ? 1 : 0,
+    q(s.soc, 'soc'),
+    q(s.socActual, 'socActual'),
+    q(s.powerKw, 'powerKw'),
+    q(s.voltageV, 'voltageV'),
+    q(s.currentA, 'currentA'),
+    q(s.speedKmh, 'speedKmh'),
+    q(s.odometerKm, 'odometerKm'),
+    q(s.rangeEstKm, 'rangeEstKm'),
+    q(s.tempBattery, 'tempBattery'),
+    q(s.tempAmbient, 'tempAmbient'),
+    q(s.tempCabin, 'tempCabin'),
+    q(s.voltage12v, 'voltage12v'),
+    q(s.chargePowerKw, 'chargePowerKw'),
+    q(pilotA, 'pilotA'),
+    q(s.lat, 'lat'),
+    q(s.lng, 'lng'),
+    q(s.elevationM, 'elevationM'),
+  ].join('|');
+}
+
+/**
+ * A fingerprint for the dashboard's hot row. Coarser than `sampleKey` on
+ * purpose: `telemetry_latest` is a single upserted row read by the status card,
+ * so it only needs to move when something a user could notice has moved.
+ */
+function latestKey(s: Snapshot): string {
+  const r = (v: number | null, d: number): string => (v === null ? '~' : v.toFixed(d));
+  return [
+    s.pollerMode ?? '~',
+    s.carAwake ? 1 : 0,
+    s.carOn ? 1 : 0,
+    s.obdAlive === null ? '~' : s.obdAlive ? 1 : 0,
+    s.v3Connected === null ? '~' : s.v3Connected ? 1 : 0,
+    s.charging ? 1 : 0,
+    s.gpsLock === null ? '~' : s.gpsLock ? 1 : 0,
+    r(s.soc, 0),
+    r(s.powerKw, 1),
+    r(s.speedKmh, 0),
+    r(s.odometerKm, 1),
+    r(s.rangeEstKm, 0),
+    r(s.tempBattery, 0),
+    r(s.tempAmbient, 0),
+    r(s.tempCabin, 0),
+    r(s.voltage12v, 1),
+    r(s.chargePowerKw, 1),
+    r(s.lat, 4),
+    r(s.lng, 4),
+  ].join('|');
+}
 
 export class VehicleState extends DurableObject<Env> {
   private meta: Meta | null = null;
+  private gate: WriteGate = {
+    lastSampleKey: null,
+    lastSampleMs: 0,
+    lastLatestKey: null,
+    lastLatestMs: 0,
+    lastOdoKm: null,
+  };
   private raw: Record<string, string> = {};
   private trip: TripState = emptyTripState();
   private bucket: MinuteBucket | null = null;
@@ -45,18 +177,22 @@ export class VehicleState extends DurableObject<Env> {
 
   private async load(): Promise<void> {
     if (this.meta) return;
-    const [meta, raw, trip, bucket, archive] = await Promise.all([
+    const [meta, raw, trip, bucket, archive, gate] = await Promise.all([
       this.ctx.storage.get<Meta>('meta'),
       this.ctx.storage.get<Record<string, string>>('raw'),
       this.ctx.storage.get<TripState>('trip'),
       this.ctx.storage.get<MinuteBucket>('bucket'),
       this.ctx.storage.get<Array<{ ts: number; m: Record<string, string> }>>('archive'),
+      this.ctx.storage.get<WriteGate>('gate'),
     ]);
     this.meta = meta ?? null;
     this.raw = raw ?? {};
     this.trip = trip ?? emptyTripState();
     this.bucket = bucket ?? null;
     this.archive = archive ?? [];
+    // A DO deployed before write elision existed has no gate; the defaults
+    // above are correct for that case (nothing suppressed yet).
+    if (gate) this.gate = { ...this.gate, ...gate };
   }
 
   private async persist(): Promise<void> {
@@ -66,6 +202,7 @@ export class VehicleState extends DurableObject<Env> {
       trip: this.trip,
       bucket: this.bucket,
       archive: this.archive,
+      gate: this.gate,
     });
   }
 
@@ -152,7 +289,7 @@ export class VehicleState extends DurableObject<Env> {
     for (const m of body.batch.metrics) delta[m.n] = m.v;
     this.archive.push({ ts: body.batch.ts, m: delta });
 
-    await this.writeToD1(snap, result, delta);
+    await this.writeToD1(snap, result);
     this.updateBucket(snap);
     this.broadcast(snap);
 
@@ -174,7 +311,6 @@ export class VehicleState extends DurableObject<Env> {
   private async writeToD1(
     snap: Snapshot,
     result: ReturnType<typeof step>,
-    delta: Record<string, string>,
   ): Promise<void> {
     if (!this.meta) return;
     const { vehicleId, userId } = this.meta;
@@ -182,9 +318,23 @@ export class VehicleState extends DurableObject<Env> {
     const stmts: D1PreparedStatement[] = [];
 
     const tsIso = new Date(snap.ts).toISOString();
+    const pilotA = parseFloat(snap.raw['xi3.v.c.pilotsignal'] ?? '') || null;
+    const gate = this.gate;
+
+    // --- write elision ---------------------------------------------------
+    // Decide up front which of the two high-volume rows this batch earns. Both
+    // are written at full rate whenever the car is actually doing something;
+    // only a quiet car is thinned, and then only down to a heartbeat.
+    const sKey = sampleKey(snap, pilotA);
+    const lKey = latestKey(snap);
+    const writeSample = sKey !== gate.lastSampleKey || snap.ts - gate.lastSampleMs >= SAMPLE_HEARTBEAT_MS;
+    const writeLatest = lKey !== gate.lastLatestKey || snap.ts - gate.lastLatestMs >= LATEST_HEARTBEAT_MS;
 
     // --- latest snapshot (hot path) ---
-    stmts.push(
+    if (writeLatest) {
+      gate.lastLatestKey = lKey;
+      gate.lastLatestMs = snap.ts;
+      stmts.push(
       db
         .prepare(
           `INSERT INTO telemetry_latest (
@@ -236,50 +386,64 @@ export class VehicleState extends DurableObject<Env> {
           JSON.stringify(snap.raw),
           nowIso(),
         ),
-    );
+      );
+    }
 
     // --- raw sample (short retention) ---
-    stmts.push(
-      db
-        .prepare(
-          `INSERT OR REPLACE INTO telemetry_samples (
-             vehicle_id, ts_ms, day, poller_mode, car_awake, data_age_s, soc, soc_actual,
-             power_kw, voltage_v, current_a, speed_kmh, odometer_km, range_est_km,
-             temp_battery, temp_ambient, temp_cabin, charging, charge_power_kw, pilot_a,
-             lat, lng, elevation_m, payload
-           ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,
-                     ?21,?22,?23,?24)`,
-        )
-        .bind(
-          vehicleId,
-          snap.ts,
-          dayOf(snap.ts),
-          snap.pollerMode,
-          snap.carAwake ? 1 : 0,
-          snap.dataAgeS,
-          snap.soc,
-          snap.socActual,
-          snap.powerKw,
-          snap.voltageV,
-          snap.currentA,
-          snap.speedKmh,
-          snap.odometerKm,
-          snap.rangeEstKm,
-          snap.tempBattery,
-          snap.tempAmbient,
-          snap.tempCabin,
-          snap.charging ? 1 : 0,
-          snap.chargePowerKw,
-          parseFloat(snap.raw['xi3.v.c.pilotsignal'] ?? '') || null,
-          snap.lat,
-          snap.lng,
-          snap.elevationM,
-          JSON.stringify(delta),
-        ),
-    );
+    //
+    // The `payload` column used to carry the per-batch metric delta. It is
+    // dropped here on purpose: no API reads it (the raw-resolution history
+    // endpoint selects explicit columns), and the full-resolution record is
+    // already archived to R2, so it was pure write volume -- about 146 bytes on
+    // every one of today's samples.
+    if (writeSample) {
+      gate.lastSampleKey = sKey;
+      gate.lastSampleMs = snap.ts;
+      stmts.push(
+        db
+          .prepare(
+            `INSERT OR REPLACE INTO telemetry_samples (
+               vehicle_id, ts_ms, day, poller_mode, car_awake, data_age_s, soc, soc_actual,
+               power_kw, voltage_v, current_a, speed_kmh, odometer_km, range_est_km,
+               temp_battery, temp_ambient, temp_cabin, charging, charge_power_kw, pilot_a,
+               lat, lng, elevation_m, payload
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,
+                       ?21,?22,?23,?24)`,
+          )
+          .bind(
+            vehicleId,
+            snap.ts,
+            dayOf(snap.ts),
+            snap.pollerMode,
+            snap.carAwake ? 1 : 0,
+            snap.dataAgeS,
+            snap.soc,
+            snap.socActual,
+            snap.powerKw,
+            snap.voltageV,
+            snap.currentA,
+            snap.speedKmh,
+            snap.odometerKm,
+            snap.rangeEstKm,
+            snap.tempBattery,
+            snap.tempAmbient,
+            snap.tempCabin,
+            snap.charging ? 1 : 0,
+            snap.chargePowerKw,
+            pilotA,
+            snap.lat,
+            snap.lng,
+            snap.elevationM,
+            null,
+          ),
+      );
+    }
 
     // --- keep the vehicle's odometer fresh ---
-    if (snap.odometerKm !== null) {
+    // Guarded in memory as well as in SQL: the UPDATE below is a no-op when the
+    // odometer has not moved, but it still costs a statement in the batch.
+    if (snap.odometerKm !== null && snap.odometerKm !== gate.lastOdoKm) {
+      gate.lastOdoKm = snap.odometerKm;
       stmts.push(
         db
           .prepare(

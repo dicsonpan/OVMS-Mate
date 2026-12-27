@@ -86,6 +86,25 @@ export interface Snapshot {
   tempCabin: number | null;
   charging: boolean;
   chargePowerKw: number | null;
+  /**
+   * Whether the module currently has a GNSS fix.
+   *
+   * Null means the module has never told us. OVMS does not publish
+   * `v.p.gpslock` when it has no fix, so "never said" and "no fix" look the
+   * same on the wire -- and both mean we must not present a position.
+   */
+  gpsLock: boolean | null;
+  /** Satellites in view, when the module reports it. */
+  satCount: number | null;
+  /**
+   * Position, cleared whenever there is no fix.
+   *
+   * The i3 module keeps a last-known `v.p.latitude` / `v.p.longitude` in its
+   * metric table long after the receiver loses lock, and the Durable Object
+   * carries raw metrics forward, so without this gate a stale (or never
+   * valid) coordinate is rebroadcast forever and rendered as the car's
+   * current location.
+   */
   lat: number | null;
   lng: number | null;
   elevationM: number | null;

@@ -38,7 +38,6 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
 
     // 2. Fallback: Use Coordinates to fetch address (Reverse Geocoding)
     if (data.latitude && data.longitude) {
-      // Simple debounce check or cache could be added here in a real app
       // Using OpenStreetMap Nominatim (Free, no key required for low volume)
       const fetchAddress = async () => {
         try {
@@ -74,7 +73,10 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
       
       fetchAddress();
     } else {
-        setDisplayLocation("Unknown Location");
+        // The server withholds coordinates when the module has no GNSS fix, so
+        // this is a real "we do not know where the car is", not a lookup that
+        // failed. Say which one it is.
+        setDisplayLocation(data.gpsFix === false ? '无 GPS 定位' : '位置未知');
     }
   }, [data?.locationName, data?.latitude, data?.longitude]);
 
@@ -125,7 +127,7 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
           </h2>
           <div className="flex gap-1">
             {doorStatuses.map((s, i) => (
-              <div key={i} className={`px-2 py-1 rounded-md text-[10px] flex items-center gap-1 border border-slate-600 ${s.color || 'bg-slate-900/50'}`}>
+              <div key={i} className={`px-2 py-1 rounded-md text-[0.625rem] flex items-center gap-1 border border-slate-600 ${s.color || 'bg-slate-900/50'}`}>
                 <span>{s.icon}</span>
                 <span className="font-bold text-slate-300 uppercase">{s.label}</span>
               </div>
@@ -157,14 +159,14 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
           
           <div className="flex flex-col items-center pb-2 px-2">
              <div className="text-xl font-bold text-white tracking-wide">{Math.round(data.odometer || 0).toLocaleString()} <span className="text-xs text-slate-500 font-normal">km</span></div>
-             <div className="text-[8px] text-slate-500 uppercase font-bold tracking-widest">Odometer</div>
+             <div className="text-[0.5rem] text-slate-500 uppercase font-bold tracking-widest">Odometer</div>
           </div>
 
           <div className="text-right">
             <div className="text-4xl font-bold text-white">
               {Math.round(data.rangeEst || 0)} <span className="text-lg text-slate-500">km</span>
             </div>
-            <div className="text-[10px] text-slate-400 uppercase font-bold tracking-tighter">Estimated Range</div>
+            <div className="text-[0.625rem] text-slate-400 uppercase font-bold tracking-tighter">Estimated Range</div>
           </div>
         </div>
       </div>
@@ -172,15 +174,15 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
       {/* COMPACT METRICS DASHBOARD (Single Row) */}
       <div className="grid grid-cols-3 gap-3">
         <div className="bg-slate-800 p-3 rounded-xl border border-slate-700 text-center">
-          <div className="text-[10px] text-slate-500 uppercase font-bold mb-1">Power</div>
+          <div className="text-[0.625rem] text-slate-500 uppercase font-bold mb-1">Power</div>
           <div className="text-lg font-mono font-bold">{(data.power || 0).toFixed(1)} <span className="text-xs">kW</span></div>
         </div>
         <div className="bg-slate-800 p-3 rounded-xl border border-slate-700 text-center">
-          <div className="text-[10px] text-slate-500 uppercase font-bold mb-1">Consumption</div>
+          <div className="text-[0.625rem] text-slate-500 uppercase font-bold mb-1">Consumption</div>
           <div className="text-lg font-mono font-bold">{Math.round(data.consumptionInst || 0)} <span className="text-xs">Wh/km</span></div>
         </div>
         <div className="bg-slate-800 p-3 rounded-xl border border-slate-700 text-center">
-          <div className="text-[10px] text-slate-500 uppercase font-bold mb-1">Speed</div>
+          <div className="text-[0.625rem] text-slate-500 uppercase font-bold mb-1">Speed</div>
           <div className="text-lg font-mono font-bold">{Math.round(data.speed || 0)} <span className="text-xs">km/h</span></div>
         </div>
       </div>
@@ -190,8 +192,8 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
         <div className="flex justify-between items-center mb-3">
           <h3 className="text-xs font-black text-slate-500 uppercase">Climate & Temps</h3>
           <div className="flex gap-2">
-            {data.acStatus && <span className="text-[9px] bg-blue-900/50 text-blue-300 px-1.5 rounded">AC ON</span>}
-            {data.ventMode && <span className="text-[9px] bg-slate-700 text-slate-400 px-1.5 rounded">{data.ventMode}</span>}
+            {data.acStatus && <span className="text-[0.5625rem] bg-blue-900/50 text-blue-300 px-1.5 rounded">AC ON</span>}
+            {data.ventMode && <span className="text-[0.5625rem] bg-slate-700 text-slate-400 px-1.5 rounded">{data.ventMode}</span>}
           </div>
         </div>
         <div className="grid grid-cols-5 gap-1">
@@ -203,11 +205,11 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
             { label: 'Charger', val: data.chargerTemp, icon: '🔌' },
           ].map((t, i) => (
             <div key={i} className="text-center p-1 bg-slate-900/30 rounded-lg">
-              <div className="text-[14px]">{t.icon}</div>
-              <div className="text-[10px] text-white font-bold">
+              <div className="text-[0.875rem]">{t.icon}</div>
+              <div className="text-[0.625rem] text-white font-bold">
                 {t.val === undefined ? '—' : `${Math.round(t.val)}°`}
               </div>
-              <div className="text-[7px] text-slate-500 uppercase">{t.label}</div>
+              <div className="text-[0.4375rem] text-slate-500 uppercase">{t.label}</div>
             </div>
           ))}
         </div>
@@ -219,7 +221,7 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
           <h3 className="text-xs font-black text-slate-500 uppercase">Battery & Charging</h3>
           {isCharging && (
             <span
-              className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+              className={`text-[0.625rem] px-2 py-0.5 rounded-full font-bold ${
                 stale ? 'bg-slate-700 text-slate-400' : 'bg-green-500/20 text-green-400'
               }`}
             >
@@ -228,7 +230,7 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
           )}
           {isCharged && (
             <span
-              className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+              className={`text-[0.625rem] px-2 py-0.5 rounded-full font-bold ${
                 stale ? 'bg-slate-700 text-slate-400' : 'bg-blue-500/20 text-blue-400'
               }`}
             >
@@ -274,19 +276,19 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
         <div className="grid grid-cols-3 gap-2 text-center">
            {/* Distance */}
            <div className="flex flex-col items-center">
-              <span className="text-[10px] text-slate-500 uppercase font-bold mb-1">Distance</span>
+              <span className="text-[0.625rem] text-slate-500 uppercase font-bold mb-1">Distance</span>
               <span className="text-xl font-mono text-white">{(data.tripDistance || 0).toFixed(1)} <span className="text-xs font-sans text-slate-500 font-normal">km</span></span>
            </div>
 
            {/* Consumption */}
            <div className="flex flex-col items-center border-l border-slate-700/50 pl-2">
-              <span className="text-[10px] text-slate-500 uppercase font-bold mb-1">Consumption</span>
+              <span className="text-[0.625rem] text-slate-500 uppercase font-bold mb-1">Consumption</span>
               <span className="text-xl font-mono text-white">{Math.round(data.tripConsumptionAvg || 0)} <span className="text-xs font-sans text-slate-500 font-normal">Wh/km</span></span>
            </div>
 
            {/* Total Energy */}
            <div className="flex flex-col items-center border-l border-slate-700/50 pl-2">
-              <span className="text-[10px] text-slate-500 uppercase font-bold mb-1">Energy Used</span>
+              <span className="text-[0.625rem] text-slate-500 uppercase font-bold mb-1">Energy Used</span>
               <span className="text-xl font-mono text-white">{(data.tripEnergyUsed || 0).toFixed(2)} <span className="text-xs font-sans text-slate-500 font-normal">kWh</span></span>
            </div>
         </div>
@@ -298,12 +300,21 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
           <span className="text-lg">📍</span>
           <span className="text-sm font-bold text-white truncate flex-1">{displayLocation}</span>
           <div className="text-right">
-             <div className="text-[9px] text-slate-500 uppercase">Elevation</div>
-             <div className="text-[10px] font-bold">{Math.round(data.elevation || 0)}m</div>
+             <div className="text-[0.5625rem] text-slate-500 uppercase">Elevation</div>
+             <div className="text-[0.625rem] font-bold">
+               {data.gpsFix === false ? '—' : `${Math.round(data.elevation || 0)}m`}
+             </div>
           </div>
         </div>
-        <div className="flex justify-between text-[10px] text-slate-500 mt-2 pt-2 border-t border-slate-700/50">
-          <span>GPS Quality: {data.gpsQuality === undefined ? '—' : `${data.gpsQuality}%`}</span>
+        <div className="flex justify-between text-[0.625rem] text-slate-500 mt-2 pt-2 border-t border-slate-700/50">
+          <span>
+            GPS:{' '}
+            {data.gpsFix === false
+              ? '无定位'
+              : data.gpsQuality === undefined
+                ? '—'
+                : `${data.gpsQuality}%`}
+          </span>
           <span>Satellites: {data.gpsSats === undefined ? '—' : data.gpsSats}</span>
         </div>
       </div>

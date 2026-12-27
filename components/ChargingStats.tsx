@@ -118,7 +118,7 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
                  <path fillRule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clipRule="evenodd" />
                </svg>
            </div>
-           <div className="text-[11px] text-slate-400 uppercase font-bold tracking-wider mb-1">Total Added</div>
+           <div className="text-[0.6875rem] text-slate-400 uppercase font-bold tracking-wider mb-1">Total Added</div>
            <div className="text-3xl font-bold text-green-400">
              {summary.totalKwh.toFixed(1)} <span className="text-sm font-normal text-slate-500">kWh</span>
            </div>
@@ -130,12 +130,12 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
                  <path fillRule="evenodd" d="M18 9H2v5a2 2 0 002 2h12a2 2 0 002-2V9zM4 13a1 1 0 011-1h1a1 1 0 110 2H5a1 1 0 01-1-1zm5-1a1 1 0 100 2h1a1 1 0 100-2H9z" clipRule="evenodd" />
                </svg>
            </div>
-           <div className="text-[11px] text-slate-400 uppercase font-bold tracking-wider mb-1">Total Cost</div>
+           <div className="text-[0.6875rem] text-slate-400 uppercase font-bold tracking-wider mb-1">Total Cost</div>
            <div className="text-3xl font-bold text-white">
              {formatCurrency(summary.totalCost)}
            </div>
            {(!config.costPerKwh && (!config.locations || config.locations.length === 0)) && (
-               <div className="text-[9px] text-orange-400 mt-1">Configure cost in Settings</div>
+               <div className="text-[0.5625rem] text-orange-400 mt-1">Configure cost in Settings</div>
            )}
         </div>
       </div>
@@ -176,7 +176,7 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
       </div>
 
       <div className="flex justify-between items-center px-1">
-        <span className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">
+        <span className="text-[0.625rem] text-slate-500 uppercase tracking-widest font-bold">
             Recent Sessions{charges.length >= PAGE_SIZE ? ` (上限 ${PAGE_SIZE})` : ''}
         </span>
       </div>

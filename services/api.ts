@@ -138,6 +138,10 @@ export interface Freshness {
    */
   ageSeconds: number | null;
   reason: string;
+  /** True only when the module reports a GNSS fix. */
+  gpsFix?: boolean;
+  /** Satellites in view, when the module reports it. */
+  satCount?: number | null;
 }
 
 export interface BetaApplication {

@@ -82,10 +82,10 @@ const CredentialCard: React.FC<{ revealed: Revealed; onDismiss: () => void }> = 
             {copied ? '已复制' : '复制全部'}
           </button>
         </div>
-        <pre className="bg-slate-900 border border-slate-700 rounded-lg p-3 text-[11px] font-mono text-slate-200 overflow-x-auto whitespace-pre">
+        <pre className="bg-slate-900 border border-slate-700 rounded-lg p-3 text-[0.6875rem] font-mono text-slate-200 overflow-x-auto whitespace-pre">
           {ovmsConfig.command}
         </pre>
-        <ul className="text-[11px] text-slate-500 mt-2 space-y-1">
+        <ul className="text-[0.6875rem] text-slate-500 mt-2 space-y-1">
           {ovmsConfig.notes.map((n, i) => (
             <li key={i}>· {n}</li>
           ))}
@@ -203,7 +203,7 @@ const VehiclePanel: React.FC<VehiclePanelProps> = ({
           >
             <button onClick={() => onSelect(v.id)} className="flex-1 text-left min-w-0">
               <div className="text-sm font-bold text-white truncate">{v.name}</div>
-              <div className="text-[11px] text-slate-500 truncate">
+              <div className="text-[0.6875rem] text-slate-500 truncate">
                 {v.tenant_id ? `租户 ${v.tenant_id}` : '未分配凭据'}
                 {v.provisioned_at ? ' · 已开通' : v.tenant_id ? ' · 开通中' : ''}
                 {v.last_seen_at ? ` · 最近上报 ${new Date(v.last_seen_at).toLocaleString()}` : ''}

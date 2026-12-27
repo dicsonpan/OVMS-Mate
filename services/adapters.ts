@@ -113,8 +113,11 @@ export function toTelemetry(
     longitude: n(metrics, 'v.p.longitude') ?? fallbackNum('lng') ?? 0,
     elevation: n(metrics, 'v.p.altitude') ?? 0,
     locationName: s(metrics, 'v.p.location'),
-    gpsSats: n(metrics, 'v.p.satcount'),
+    gpsSats: n(metrics, 'v.p.satcount') ?? freshness?.satCount ?? undefined,
     gpsQuality: n(metrics, 'v.p.gpssq'),
+    // The server withholds the coordinates when there is no fix, so this is
+    // what the UI keys off to decide between a map pin and a "no GPS" state.
+    gpsFix: freshness?.gpsFix ?? (n(metrics, 'v.p.latitude') !== undefined),
 
     gear: s(metrics, 'v.e.gear'),
     locked: b(metrics, 'v.e.locked'),
