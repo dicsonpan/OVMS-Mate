@@ -81,24 +81,36 @@ export function uuid(): string {
 /**
  * Iteration count.
  *
- * 600,000 is the OWASP 2023 recommendation for PBKDF2-HMAC-SHA256 and needs
- * roughly 100-300 ms of CPU. The Workers Free plan caps an invocation at 10 ms
- * of CPU, which cannot run this: password hashing will fail there. On Workers
- * Paid (30 s CPU per invocation) it is comfortable.
+ * 100,000 is the platform ceiling, not a choice: Workers WebCrypto PBKDF2
+ * throws "iteration counts above 100000 are not supported" for anything higher,
+ * and node:crypto's pbkdf2Sync resolves to the same capped primitive in
+ * production. The OWASP 600,000 recommendation is unreachable on Workers
+ * without switching to a different KDF (scrypt / Argon2id in a WASM bundle).
+ *
+ * A 100,000-iteration hash costs roughly 8 ms of CPU, which is nearly the
+ * entire 10 ms Workers Free budget, so the KDF is offloaded to the
+ * PasswordHasher Durable Object (30 s of CPU per request). The remaining
+ * defence in depth comes from PASSWORD_PEPPER, rate limiting and lockout.
  *
  * The value is configurable so a deployment can be sized deliberately, but
- * anything below ~200,000 should be treated as a temporary measure.
+ * anything below ~100,000 should be treated as a regression.
  */
 const PBKDF2_KEYLEN = 32;
 const SALT_BYTES = 16;
 
 /**
- * Resolves the iteration count, refusing values that are too weak to be worth
- * running. Callers pass `env.PASSWORD_ITERATIONS`.
+ * Resolves the iteration count. Callers pass `env.PASSWORD_ITERATIONS`.
+ *
+ * Deliberately throws on a missing or weak value: silently falling back to the
+ * 600,000 default once minted hashes that the Workers Free plan could never
+ * verify. A misconfigured deployment must fail loudly rather than store a
+ * password nobody can log in with.
  */
 export function resolveIterations(raw: string | undefined): number {
   const n = parseInt(raw ?? '', 10);
-  if (!Number.isInteger(n) || n < 100_000 || n > 10_000_000) return 600_000;
+  if (!Number.isInteger(n) || n < 100_000 || n > 10_000_000) {
+    throw new Error('PASSWORD_ITERATIONS must be an integer in [100000, 10000000]');
+  }
   return n;
 }
 
@@ -111,7 +123,7 @@ export function resolveIterations(raw: string | undefined): number {
 export async function hashPassword(
   password: string,
   pepper: string,
-  iterations = 600_000,
+  iterations: number,
 ): Promise<string> {
   const salt = randomBytes(SALT_BYTES);
   const derived = await pbkdf2(password, pepper, salt, iterations);
@@ -136,8 +148,13 @@ export async function verifyPassword(
     return false;
   }
   if (salt.length < 8 || expected.length !== PBKDF2_KEYLEN) return false;
-  const derived = await pbkdf2(password, pepper, salt, iter);
-  return timingSafeEqual(derived, expected);
+  try {
+    const derived = await pbkdf2(password, pepper, salt, iter);
+    return timingSafeEqual(derived, expected);
+  } catch (err) {
+    // Never let a KDF failure masquerade as a wrong password (or a 500).
+    throw new Error(`password KDF failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 async function pbkdf2(
@@ -294,6 +311,81 @@ export function setSessionCookie(token: string, maxAgeSeconds: number): string {
 
 export function clearSessionCookie(): string {
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+}
+
+// ---------------------------------------------------------------------------
+//  Degraded-mode sessions
+// ---------------------------------------------------------------------------
+
+/**
+ * The D1 free tier allows 100k row writes per day. Once that quota is spent
+ * (or D1 is unavailable) a normal login cannot INSERT its session row, and
+ * everyone is locked out until midnight UTC. A short-lived signed cookie keeps
+ * the service usable without any write at all.
+ *
+ * The signing key is HKDF-derived from DATA_KEY so the AES-GCM key used for
+ * at-rest encryption is never reused directly as a MAC key.
+ *
+ * Trade-off: a stateless session cannot be revoked server-side (logout only
+ * clears the cookie), so its lifetime is capped and it is issued only when the
+ * D1 path fails.
+ */
+export const STATELESS_SESSION_TTL_SECONDS = 2 * 3600;
+const STATELESS_PREFIX = 's.';
+
+async function sessionSigningKey(dataKeyB64: string): Promise<CryptoKey> {
+  const base = await crypto.subtle.importKey('raw', fromB64(dataKeyB64) as BufferSource, 'HKDF', false, [
+    'deriveKey',
+  ]);
+  return crypto.subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: enc.encode('ovmsmate/stateless-session/v1'),
+      info: enc.encode('hmac-sha256'),
+    },
+    base,
+    { name: 'HMAC', hash: 'SHA-256', length: 256 },
+    false,
+    ['sign', 'verify'],
+  );
+}
+
+export async function signStatelessSession(
+  dataKeyB64: string,
+  userId: string,
+  ttlSeconds: number,
+): Promise<string> {
+  const key = await sessionSigningKey(dataKeyB64);
+  const payload = `${userId}|${Math.floor(Date.now() / 1000) + Math.floor(ttlSeconds)}`;
+  const body = toB64Url(enc.encode(payload));
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(body)));
+  return `${STATELESS_PREFIX}${body}.${toB64Url(sig)}`;
+}
+
+export function isStatelessSession(token: string): boolean {
+  return token.startsWith(STATELESS_PREFIX);
+}
+
+export async function readStatelessSession(dataKeyB64: string, token: string): Promise<string | null> {
+  if (!isStatelessSession(token)) return null;
+  const parts = token.slice(STATELESS_PREFIX.length).split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  try {
+    const key = await sessionSigningKey(dataKeyB64);
+    const ok = await crypto.subtle.verify(
+      'HMAC',
+      key,
+      fromB64Url(parts[1]) as BufferSource,
+      enc.encode(parts[0]),
+    );
+    if (!ok) return null;
+    const [userId, exp] = dec.decode(fromB64Url(parts[0])).split('|');
+    if (!userId || !/^[0-9]+$/.test(exp ?? '') || Number(exp) <= Date.now() / 1000) return null;
+    return userId;
+  } catch {
+    return null;
+  }
 }
 
 export function readCookie(request: Request, name: string): string | null {

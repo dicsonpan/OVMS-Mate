@@ -40,6 +40,12 @@ bucket_name = "ovmsmate-archive"
 #  machine (so ingest is processed strictly in order per vehicle), holds the
 #  latest snapshot, and fans out to browser WebSocket subscribers.
 # ---------------------------------------------------------------------------
+# Password KDF offload: a single DO that owns hash/verify so the Free Worker
+# never has to spend its 10 ms CPU budget on PBKDF2.
+[[durable_objects.bindings]]
+name = "PASSWORD_HASHER"
+class_name = "PasswordHasher"
+
 [[durable_objects.bindings]]
 name = "VEHICLE_STATE"
 class_name = "VehicleState"
@@ -47,6 +53,10 @@ class_name = "VehicleState"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["VehicleState"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["PasswordHasher"]
 
 # ---------------------------------------------------------------------------
 #  Transactional email (verification, password reset) via Cloudflare Email
@@ -87,11 +97,17 @@ AUTH_TOKEN_TTL_SECONDS = "86400"  # 24 h
 # Raw telemetry retention before it is folded into minute aggregates.
 RAW_RETENTION_DAYS = "14"
 # PBKDF2-HMAC-SHA256 iteration count for password hashing.
-# 600000 is the OWASP 2023 recommendation and REQUIRES the Workers Paid plan
-# (Free caps an invocation at 10ms of CPU, which cannot run it -- measured:
-# 100k iterations works on Free, 200k and 600k both fail).
-# This is temporarily lowered so the system can be exercised on the current
-# Free plan. RAISE IT BACK TO 600000 once the account is upgraded.
+# 100000 is the HARD CEILING for PBKDF2 in Workers: WebCrypto rejects anything
+# above it ("iteration counts above 100000 are not supported"), and in
+# production node:crypto's pbkdf2Sync resolves to the same capped primitive.
+# This is therefore the strongest PBKDF2 setting available on this platform,
+# Free or Paid -- the OWASP 600000 recommendation is not reachable here.
+# The KDF runs inside the PasswordHasher Durable Object, so its ~8 ms of CPU
+# does not eat the outer Worker's 10 ms Free-plan budget. Defence in depth for
+# the lowered iteration count: server-side PASSWORD_PEPPER, per-IP rate limit,
+# progressive account lockout, and opaque session tokens.
+# If a stronger KDF is ever needed, use node:crypto scryptSync or Argon2id WASM
+# inside the DO with a versioned hash format (verify production support first).
 PASSWORD_ITERATIONS = "100000"
 # Administrators for the closed-beta review queue. Deliberately an environment
 # variable rather than a database column: a role stored next to the data it

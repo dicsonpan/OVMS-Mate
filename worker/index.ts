@@ -43,10 +43,11 @@ import {
 import { handleBridgeJobAck, handleBridgeJobs, handleIngest } from './ingest';
 import { handleAiAnalyze } from './ai';
 import { VehicleState } from './vehicle-state';
-import { fail, json } from './lib';
+import { PasswordHasher } from './hasher';
+import { fail, json, resolveIterations } from './lib';
 import type { Env } from './types';
 
-export { VehicleState };
+export { VehicleState, PasswordHasher };
 
 const JSON_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -104,12 +105,20 @@ async function route(request: Request, env: Env, path: string): Promise<Response
 
   // --- health -------------------------------------------------------------
   if (path === '/api/health') {
+    // Report the configured value honestly. A missing/invalid var is a
+    // deployment bug, not a reason to quietly claim the 600k default.
+    let passwordIterations: number | null = null;
+    try {
+      passwordIterations = resolveIterations(env.PASSWORD_ITERATIONS);
+    } catch (err) {
+      console.error('PASSWORD_ITERATIONS misconfigured', err);
+    }
     return json({
       ok: true,
       service: 'ovmsmate',
       env: env.ENVIRONMENT,
-      // Surfaced so a mis-configured deployment is obvious rather than silent.
-      passwordIterations: Number(env.PASSWORD_ITERATIONS || '600000'),
+      passwordIterations,
+      passwordKdf: 'durable-object',
       // On the Free plan mail only reaches addresses verified in the account,
       // so registration cannot complete by email. The SPA shows a banner and
       // steers people to the administrator-issued verification link.

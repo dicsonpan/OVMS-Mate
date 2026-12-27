@@ -6,6 +6,8 @@ export interface Env {
   KV: KVNamespace;
   ARCHIVE: R2Bucket;
   VEHICLE_STATE: DurableObjectNamespace;
+  /** Runs the password KDF, which needs more CPU than a Free Worker can spend. */
+  PASSWORD_HASHER: DurableObjectNamespace;
   EMAIL: SendEmail;
   ASSETS: Fetcher;
 

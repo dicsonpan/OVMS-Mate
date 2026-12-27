@@ -39,11 +39,14 @@ import {
   toB64Url,
   uuid,
   validatePassword,
-  verifyPassword,
-  hashPassword,
   resolveIterations,
   escapeHtml,
+  STATELESS_SESSION_TTL_SECONDS,
+  isStatelessSession,
+  readStatelessSession,
+  signStatelessSession,
 } from './lib';
+import { PASSWORD_HASHER_NAME } from './hasher';
 import type { Env, SessionUser } from './types';
 
 // ---------------------------------------------------------------------------
@@ -59,9 +62,65 @@ interface SessionRow {
   revoked_at: string | null;
 }
 
+// ---------------------------------------------------------------------------
+//  Password hashing via Durable Object
+//
+//  The KDF cannot run in the Worker itself on the Free plan (10 ms CPU vs
+//  100-300 ms for 600k PBKDF2 iterations). These two helpers are the only
+//  places that talk to the hasher, so the pepper never crosses a hop.
+// ---------------------------------------------------------------------------
+
+function hasherStub(env: Env): DurableObjectStub {
+  return env.PASSWORD_HASHER.get(env.PASSWORD_HASHER.idFromName(PASSWORD_HASHER_NAME));
+}
+
+async function hashPasswordRemote(env: Env, password: string): Promise<string> {
+  const res = await hasherStub(env).fetch('https://password-hasher/hash', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  const out = (await res.json()) as { hash?: string };
+  if (!res.ok || !out.hash) throw new Error(`password hashing unavailable (${res.status})`);
+  return out.hash;
+}
+
+async function verifyPasswordRemote(env: Env, password: string, stored: string): Promise<boolean> {
+  const res = await hasherStub(env).fetch('https://password-hasher/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password, stored }),
+  });
+  if (!res.ok) throw new Error(`password verification unavailable (${res.status})`);
+  const out = (await res.json()) as { ok?: boolean; kdfError?: boolean };
+  if (out.kdfError) throw new Error('password KDF could not run');
+  return out.ok === true;
+}
+
+/** Iterations baked into a stored hash, or null when the format is unrecognised. */
+function storedIterations(stored: string | undefined): number | null {
+  if (!stored) return null;
+  const n = parseInt(stored.split('$')[1] ?? '', 10);
+  return Number.isInteger(n) ? n : null;
+}
+
 export async function getSession(request: Request, env: Env): Promise<SessionUser | null> {
   const raw = readCookie(request, SESSION_COOKIE);
-  if (!raw || raw.length < 16 || raw.length > 128) return null;
+  if (!raw || raw.length < 16 || raw.length > 256) return null;
+
+  // Degraded-mode session issued while D1 writes were unavailable. Only the
+  // user lookup is a D1 read, which stays available when writes are not.
+  if (isStatelessSession(raw)) {
+    const userId = await readStatelessSession(env.DATA_KEY, raw);
+    if (!userId) return null;
+    const u = await env.DB.prepare(
+      `SELECT email, email_verified_at, status FROM users WHERE id = ?1 LIMIT 1`,
+    )
+      .bind(userId)
+      .first<{ email: string; email_verified_at: string | null; status: string }>();
+    if (!u || u.status !== 'active') return null;
+    return { id: userId, email: u.email, emailVerifiedAt: u.email_verified_at };
+  }
 
   const tokenHash = await sha256Hex(raw);
   const row = await env.DB.prepare(
@@ -135,22 +194,33 @@ async function createSession(
   const ttl = clampInt(env.SESSION_TTL_SECONDS, 300, 60 * 60 * 24 * 90, 60 * 60 * 24 * 14);
   const expiresAt = isoPlusSeconds(ttl);
 
-  await env.DB.prepare(
-    `INSERT INTO sessions (id, user_id, token_hash, user_agent, ip, created_at, last_seen_at, expires_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)`,
-  )
-    .bind(
-      uuid(),
-      userId,
-      tokenHash,
-      (request.headers.get('User-Agent') || '').slice(0, 255),
-      clientIp(request),
-      nowIso(),
-      expiresAt,
+  try {
+    await env.DB.prepare(
+      `INSERT INTO sessions (id, user_id, token_hash, user_agent, ip, created_at, last_seen_at, expires_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)`,
     )
-    .run();
+      .bind(
+        uuid(),
+        userId,
+        tokenHash,
+        (request.headers.get('User-Agent') || '').slice(0, 255),
+        clientIp(request),
+        nowIso(),
+        expiresAt,
+      )
+      .run();
 
-  return { cookie: setSessionCookie(raw, ttl), expiresAt };
+    return { cookie: setSessionCookie(raw, ttl), expiresAt };
+  } catch (err) {
+    // Most often the D1 Free daily row-write quota (100k) is exhausted; a
+    // bulk import and retention sweep can consume it in one day. Do not make
+    // that lock every user out until midnight UTC -- issue a short-lived
+    // signed cookie instead, which needs no write at all.
+    console.error('session row write failed, falling back to stateless session', err);
+    const statelessTtl = Math.min(ttl, STATELESS_SESSION_TTL_SECONDS);
+    const token = await signStatelessSession(env.DATA_KEY, userId, statelessTtl);
+    return { cookie: setSessionCookie(token, statelessTtl), expiresAt: isoPlusSeconds(statelessTtl) };
+  }
 }
 
 async function revokeAllSessions(env: Env, userId: string): Promise<void> {
@@ -286,17 +356,18 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
 
   const userId = uuid();
   const now = nowIso();
-  await env.DB.prepare(
-    `INSERT INTO users (id, email, password_hash, password_updated_at, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?4, ?4)`,
-  )
-    .bind(
-      userId,
-      email,
-      await hashPassword(password, env.PASSWORD_PEPPER, resolveIterations(env.PASSWORD_ITERATIONS)),
-      now,
+  const newHash = await hashPasswordRemote(env, password);
+  try {
+    await env.DB.prepare(
+      `INSERT INTO users (id, email, password_hash, password_updated_at, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?4, ?4)`,
     )
-    .run();
+      .bind(userId, email, newHash, now)
+      .run();
+  } catch (err) {
+    console.error('registration write failed', err);
+    return fail('数据库暂时不可写，请稍后再试', 503);
+  }
 
   const sent = await issueAuthToken(env, userId, email, 'verify_email', request);
   await audit(env, userId, 'register', request, { email, emailSent: sent });
@@ -516,15 +587,28 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
     }>();
 
   // Run the KDF even when the user does not exist, so response timing does not
-  // leak whether the address is registered. The decoy hash MUST use the same
-  // iteration count as real hashes, otherwise the timing differs (and on a
-  // CPU-capped plan it would blow the limit instead of returning 401).
-  const iterations = resolveIterations(env.PASSWORD_ITERATIONS);
+  // leak whether the address is registered. The decoy MUST use the same
+  // iteration count as real hashes, and both run inside the Durable Object so
+  // the Worker's 10 ms CPU budget is never consumed by the hash.
+  let iterations: number;
+  try {
+    iterations = resolveIterations(env.PASSWORD_ITERATIONS);
+  } catch (err) {
+    console.error('PASSWORD_ITERATIONS misconfigured', err);
+    return fail('认证服务配置错误，请联系管理员', 500);
+  }
   const storedHash = user?.password_hash ?? decoyHash(iterations);
-  const passwordOk = await verifyPassword(body.password, storedHash, env.PASSWORD_PEPPER);
+
+  let passwordOk: boolean;
+  try {
+    passwordOk = await verifyPasswordRemote(env, body.password, storedHash);
+  } catch (err) {
+    console.error('password verification unavailable', err);
+    return fail('认证服务暂时不可用，请稍后再试', 503);
+  }
 
   if (!user || !passwordOk || user.status !== 'active') {
-    if (user) await registerFailure(env, user.id, user.failed_login_count);
+    if (user) await safeWrite(() => registerFailure(env, user.id, user.failed_login_count));
     return fail('邮箱或密码错误', 401);
   }
 
@@ -532,11 +616,26 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
     return fail('账号已被临时锁定，请稍后再试', 429);
   }
 
-  await env.DB.prepare(
-    `UPDATE users SET failed_login_count = 0, locked_until = NULL, updated_at = ?1 WHERE id = ?2`,
-  )
-    .bind(nowIso(), user.id)
-    .run();
+  // Counters and rehashing are bookkeeping. A D1 write failure (e.g. the Free
+  // daily write quota) must never turn a correct password into a 500.
+  await safeWrite(() =>
+    env.DB.prepare(
+      `UPDATE users SET failed_login_count = 0, locked_until = NULL, updated_at = ?1 WHERE id = ?2`,
+    )
+      .bind(nowIso(), user.id)
+      .run(),
+  );
+
+  // Upgrade hashes minted with older/weaker parameters on the next successful
+  // login, without forcing a password reset.
+  if (storedIterations(user.password_hash) !== iterations) {
+    await safeWrite(async () => {
+      const hash = await hashPasswordRemote(env, body.password as string);
+      await env.DB.prepare(`UPDATE users SET password_hash = ?1 WHERE id = ?2`)
+        .bind(hash, user.id)
+        .run();
+    });
+  }
 
   const { cookie, expiresAt } = await createSession(request, env, user.id);
   await audit(env, user.id, 'login', request, { emailVerified: Boolean(user.email_verified_at) });
@@ -549,6 +648,15 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
     },
     { headers: { 'Set-Cookie': cookie } },
   );
+}
+
+/** Best-effort D1 bookkeeping: log the failure, never break the request. */
+async function safeWrite(fn: () => Promise<unknown>): Promise<void> {
+  try {
+    await fn();
+  } catch (err) {
+    console.error('best-effort D1 write failed', err);
+  }
 }
 
 async function registerFailure(env: Env, userId: string, currentCount: number): Promise<void> {
@@ -572,13 +680,18 @@ export async function handleLogout(request: Request, env: Env): Promise<Response
   if (!hasCsrfHeader(request)) return fail('missing CSRF header', 403);
 
   const raw = readCookie(request, SESSION_COOKIE);
-  if (raw) {
+  // Stateless (degraded-mode) sessions have no DB row to revoke; their short
+  // TTL is the bound on replay. Always clear the cookie so logout succeeds
+  // even when D1 writes are unavailable.
+  if (raw && !isStatelessSession(raw)) {
     const tokenHash = await sha256Hex(raw);
-    await env.DB.prepare(
-      `UPDATE sessions SET revoked_at = ?1 WHERE token_hash = ?2 AND revoked_at IS NULL`,
-    )
-      .bind(nowIso(), tokenHash)
-      .run();
+    await safeWrite(() =>
+      env.DB.prepare(
+        `UPDATE sessions SET revoked_at = ?1 WHERE token_hash = ?2 AND revoked_at IS NULL`,
+      )
+        .bind(nowIso(), tokenHash)
+        .run(),
+    );
   }
   return json({ ok: true }, { headers: { 'Set-Cookie': clearSessionCookie() } });
 }
@@ -640,12 +753,10 @@ export async function handleResetPassword(request: Request, env: Env): Promise<R
   }
 
   const now = nowIso();
-  const hash = await hashPassword(
-    password,
-    env.PASSWORD_PEPPER,
-    resolveIterations(env.PASSWORD_ITERATIONS),
-  );
-  const results = await env.DB.batch([
+  const hash = await hashPasswordRemote(env, password);
+  let results: D1Result[];
+  try {
+    results = await env.DB.batch([
     env.DB.prepare(`UPDATE auth_tokens SET consumed_at = ?1 WHERE id = ?2 AND consumed_at IS NULL`)
       .bind(now, row.id),
     env.DB.prepare(
@@ -653,12 +764,16 @@ export async function handleResetPassword(request: Request, env: Env): Promise<R
                         failed_login_count = 0, locked_until = NULL, updated_at = ?2
         WHERE id = ?3`,
     ).bind(hash, now, row.user_id),
-  ]);
+    ]);
+  } catch (err) {
+    console.error('password reset write failed', err);
+    return fail('数据库暂时不可写，请稍后再试', 503);
+  }
 
   if (!results[0].meta.changes) return fail('重置链接无效或已过期', 400);
 
   // A password change must invalidate every existing session.
-  await revokeAllSessions(env, row.user_id);
+  await safeWrite(() => revokeAllSessions(env, row.user_id));
   await audit(env, row.user_id, 'password_reset_completed', request);
 
   return json({ ok: true, message: '密码已重置，请使用新密码登录。' });
