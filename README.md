@@ -66,6 +66,10 @@ Why this shape:
 | Path | What it is |
 |---|---|
 | `worker/` | The Cloudflare Worker: API, auth, ingest, trip detection, the `VehicleState` Durable Object |
+| `worker/status.ts` | Single source of truth for activity, lock/door/charging/freshness derivation |
+| `worker/api-v1.ts` | Read-only, token-authenticated agent API (`/api/v1/*`) |
+| `worker/tokens.ts` | Personal access tokens (SHA-256 at rest, revocable, stored in KV) |
+| `worker/cost.ts` | Peak/valley tariff cost, shared by ingest and read APIs |
 | `bridge/` | Node service that runs next to the broker: batches metrics to the Worker, applies provisioning jobs |
 | `services/` | Frontend data layer: typed API client, adapters, session context |
 | `components/` | React UI |
@@ -94,6 +98,62 @@ a **retained** metric. The module publishes `0Min` and then stops updating it,
 so a snapshot taken an hour after the car fell asleep still reports an age of
 zero. The API therefore reports the age as *unknown* whenever the car is not
 live, rather than repeating a number that has stopped advancing.
+
+## Vehicle status
+
+Lock, door and charging badges are **derived on the server** in
+`worker/status.ts`, then shipped on the WebSocket frame, `/api/vehicles/:id/latest`
+and `/api/v1/vehicles/:id/status`. The browser no longer guesses.
+
+The reason this matters: OVMS publishes only *changed* metrics and the i3 module
+does not clear the generic `v.c.charging` / `v.c.state` metrics. On the live car
+those stayed at `yes` / `charging` for six hours after the cable was unplugged,
+while `xi3.v.c.chargeplugstatus=Not connected`, `pilotsignal=0A`,
+`v.b.power=0kW` and `pollermode=1`. That stale flag opened a charge session
+which never closed. Charging now requires live data plus physical evidence:
+`xi3.s.pollermode == 3`, AC/DC phase power, negative `v.b.power`, pilot signal
+or DC contactor state. `v.c.charging` is ignored entirely.
+
+Locks and doors are tri-state (`true` / `false` / never published) and are
+labelled "最后已知" whenever the car is asleep. `v.d.*`, `v.e.locked` and the
+`xi3.v.c.*` family were added to `server.v3 metrics.immediately` so a change
+is pushed at once instead of waiting for the next scheduled update.
+
+## Charging cost and peak/valley tariffs
+
+`computeCost()` in the `VehicleState` Durable Object now:
+
+* matches a charging location by geofence, then by `v.p.location` name, then
+  by the only configured location (previously geofence only, so with NULL
+  coordinates on every location the cost column stayed empty);
+* converts session timestamps to **vehicle-local** time via
+  `Intl.DateTimeFormat` before looking up tariff segments (previously
+  `getUTCHours()`, eight hours off in Asia/Shanghai);
+* weights the energy split by the recorded `charge_points` power curve, grid
+  side preferred, scaled to the session's integrated total (previously energy
+  was spread uniformly over wall-clock time).
+
+The per-rate split is recomputed for display from the charge's power curve and
+shown on each session card. The browser's cost calculator only exists as a
+fallback for legacy rows that have no server-computed cost.
+
+## Agent API
+
+Settings → **API Token（智能体接入）** mints a personal token `ovms_<random>`;
+only its SHA-256 is stored (in KV, so auth keeps working when the D1 Free
+write quota is exhausted) and it is shown once. Use it with the WorkBuddy
+`ovmsmate` skill (or curl / a notebook):
+
+```bash
+curl -H "Authorization: Bearer $OVMSMATE_TOKEN" https://ovmsmate.com/api/v1
+curl -H "Authorization: Bearer $OVMSMATE_TOKEN" \
+  https://ovmsmate.com/api/v1/vehicles/<id>/status
+```
+
+`GET /api/v1` is a self-describing endpoint index: `me`, `vehicles`, `status`,
+`metrics` (full raw OVMS metric map with parsed values), `telemetry`, `drives`,
+`charges`, their point curves, `summary`, and `tariffs`. The surface is
+read-only and every query is scoped by the token owner's `user_id`.
 
 ## Position
 
@@ -253,7 +313,14 @@ reads it, and R2 holds the same record at full fidelity.
 
 **Default tariff rate and currency are device-local.** Charging *locations* live
 in the database; the fallback rate used when no location matches is kept in
-`localStorage`, since the server has nowhere to put a per-user default.
+`localStorage`, since the server has nowhere to put a per-user default. The
+authoritative per-session cost is nevertheless computed on the server from the
+matched location's segments, the vehicle timezone and the power curve.
+
+**AI insight was removed.** Drive logs no longer call an LLM and settings no
+longer hold a provider key; the unused `ai_configs` table is left in place
+rather than forcing a write-quota-consuming migration. Data analysis is
+expected to happen through the agent API instead.
 
 ## Migrating from the old Supabase deployment
 

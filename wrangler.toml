@@ -23,9 +23,10 @@ database_name = "ovmsmate"
 database_id = "580d2d7c-75e6-42ac-972c-beb9a3c28b61"
 migrations_dir = "migrations"
 
-# KV is used only for short-lived, high-churn state: ingest nonces (replay
-# protection), rate-limit counters and email throttling. Anything that must
-# survive or be queried lives in D1.
+# KV holds short-lived, high-churn state (ingest nonces, rate-limit counters,
+# email throttling) plus personal API tokens: auth must keep working when the
+# D1 Free daily row-write quota is exhausted. Anything that must be queried as
+# relational data lives in D1.
 [[kv_namespaces]]
 binding = "KV"
 id = "04f3787fda534badbdb483634f5e68ab"

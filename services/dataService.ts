@@ -27,7 +27,7 @@ export interface FetchLatestResult {
 export async function fetchLatestTelemetry(vehicleId: string): Promise<FetchLatestResult> {
   const res = await api.telemetry.latest(vehicleId);
   return {
-    telemetry: toTelemetry(res.latest, res.metrics ?? {}, res.freshness),
+    telemetry: toTelemetry(res.latest, res.metrics ?? {}, res.freshness, res.status),
     rawMetrics: res.metrics ?? {},
   };
 }

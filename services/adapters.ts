@@ -12,7 +12,9 @@
  * state and the OBD traffic flag, so the card renders what it is told.
  */
 
-import type { DriveSession, ChargeSession, TelemetryData, DrivePathPoint } from '../types';
+import type {
+  DriveSession, ChargeSession, TelemetryData, DrivePathPoint, VehicleStatus,
+} from '../types';
 import type { Freshness } from './api';
 
 // ---------------------------------------------------------------------------
@@ -59,6 +61,7 @@ export function toTelemetry(
   latest: Record<string, unknown> | null,
   metrics: Record<string, string>,
   freshness?: Freshness,
+  status?: VehicleStatus,
 ): TelemetryData | null {
   if (!latest && Object.keys(metrics).length === 0) return null;
 
@@ -136,6 +139,7 @@ export function toTelemetry(
 
     rawMetrics: metrics,
     freshness,
+    status,
   };
 }
 
@@ -152,11 +156,12 @@ export function toTelemetryFromStream(frame: unknown): TelemetryData | null {
     type?: string;
     snapshot?: { ts?: number; raw?: Record<string, string> };
     freshness?: Freshness;
+    status?: VehicleStatus;
   } | null;
   if (!f || f.type !== 'snapshot' || !f.snapshot) return null;
 
   const snap = f.snapshot;
-  return toTelemetry({ ts_ms: snap.ts ?? Date.now() }, snap.raw ?? {}, f.freshness);
+  return toTelemetry({ ts_ms: snap.ts ?? Date.now() }, snap.raw ?? {}, f.freshness, f.status);
 }
 
 // ---------------------------------------------------------------------------
@@ -235,6 +240,11 @@ export function toChargeSession(
     avgPower: Number(num(row, 'avg_power_kw').toFixed(1)),
     maxPower: Number(num(row, 'max_power_kw').toFixed(1)),
     chartData,
+    serverCost: typeof row.cost === 'number' ? row.cost : null,
+    currency: str(row, 'currency'),
+    costBreakdown: Array.isArray(row.cost_breakdown)
+      ? (row.cost_breakdown as ChargeSession['costBreakdown'])
+      : undefined,
   };
 }
 

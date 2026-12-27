@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { ChargeSession, OvmsConfig } from '../types';
 import { AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { fetchCharges } from '../services/dataService';
-import { calculateSessionCost } from '../services/costCalculator';
+import { calculateSessionBreakdown, calculateSessionCost } from '../services/costCalculator';
 
 interface ChargingStatsProps {
   vehicleId: string;
@@ -95,7 +95,7 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
   }, [charges, config]);
 
   const formatCurrency = (val: number) => {
-     const currency = config.currency || 'USD';
+     const currency = config.currency || 'CNY';
      if (currency === 'USD') return `$${val.toFixed(2)}`;
      if (currency === 'EUR') return `€${val.toFixed(2)}`;
      if (currency === 'GBP') return `£${val.toFixed(2)}`;
@@ -241,8 +241,12 @@ const ChargeCard: React.FC<{ charge: ChargeSession; config: OvmsConfig; formatCu
 
     const formatTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-    // Calculate individual cost
+    // Calculate individual cost and its peak/valley split
     const sessionCost = useMemo(() => calculateSessionCost(charge, config), [charge, config]);
+    const breakdown = useMemo(
+      () => charge.costBreakdown ?? calculateSessionBreakdown(charge, config),
+      [charge, config],
+    );
 
     // Chart Data Preparation
     const chartData = useMemo(() => {
@@ -336,6 +340,23 @@ const ChargeCard: React.FC<{ charge: ChargeSession; config: OvmsConfig; formatCu
                 <span className="text-green-400 font-bold">{charge.endSoc}%</span>
              </div>
           </div>
+
+          {/* Peak/valley tariff split, exactly as the server billed it */}
+          {breakdown.length > 0 && (
+            <div className="mt-4 pt-3 border-t border-slate-700/60">
+              <div className="text-[0.625rem] text-slate-500 uppercase font-bold mb-2">
+                峰谷电价明细 · {config.timezone || 'Asia/Shanghai'}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {breakdown.map((b, i) => (
+                  <div key={i} className="bg-slate-900/50 border border-slate-700 rounded-lg px-2 py-1 text-[0.6875rem] font-mono text-slate-300">
+                    @{b.rate} · {b.energyKwh.toFixed(2)} kWh · {formatCurrency(b.cost)}
+                    <span className="text-slate-500 ml-1">({b.minutes}min)</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
     );
 };

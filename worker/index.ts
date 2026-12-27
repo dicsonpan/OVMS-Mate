@@ -26,7 +26,6 @@ import {
   handleSession,
 } from './beta';
 import {
-  handleAiConfig,
   handleChargePoints,
   handleCharges,
   handleDrivePoints,
@@ -41,7 +40,8 @@ import {
   handleVehicles,
 } from './api';
 import { handleBridgeJobAck, handleBridgeJobs, handleIngest } from './ingest';
-import { handleAiAnalyze } from './ai';
+import { handleToken, handleTokens } from './tokens';
+import { handleV1 } from './api-v1';
 import { VehicleState } from './vehicle-state';
 import { PasswordHasher } from './hasher';
 import { fail, json, resolveIterations } from './lib';
@@ -156,11 +156,15 @@ async function route(request: Request, env: Env, path: string): Promise<Response
   if (path === '/api/bridge/jobs') return handleBridgeJobs(request, env);
   if (path === '/api/bridge/jobs/ack') return handleBridgeJobAck(request, env);
 
+  // --- agent API (Bearer token, read-only) --------------------------------
+  if (path.startsWith('/api/v1')) return handleV1(request, env, path);
+
   // --- account-level resources -------------------------------------------
   if (path === '/api/vehicles') return handleVehicles(request, env);
   if (path === '/api/locations') return handleLocations(request, env);
-  if (path === '/api/ai/config') return handleAiConfig(request, env);
-  if (path === '/api/ai/analyze') return handleAiAnalyze(request, env);
+  if (path === '/api/tokens') return handleTokens(request, env);
+  const tokenMatch = /^\/api\/tokens\/([0-9a-f-]{36})$/i.exec(path);
+  if (tokenMatch) return handleToken(request, env, tokenMatch[1]);
 
   const locMatch = /^\/api\/locations\/([0-9a-f-]{36})$/i.exec(path);
   if (locMatch) return handleLocation(request, env, locMatch[1]);

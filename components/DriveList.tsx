@@ -2,7 +2,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { DriveSession } from '../types';
 import { AreaChart, Area, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { analyzeDriveEfficiency } from '../services/aiService';
 import { fetchDrives } from '../services/dataService';
 
 interface DriveListProps {
@@ -36,10 +35,6 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
   // open on an empty list with no hint that older data exists.
   const [startDate, setStartDate] = useState(getMonthsAgo(12));
   const [endDate, setEndDate] = useState(getToday());
-
-  // Analysis States
-  const [analyzingId, setAnalyzingId] = useState<string | null>(null);
-  const [analysisResult, setAnalysisResult] = useState<{id: string, text: string} | null>(null);
 
   // Initial Load
   useEffect(() => {
@@ -85,14 +80,6 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
     setStartDate(start);
     setEndDate(end);
     loadDrives(start, end);
-  };
-
-  const handleAnalyze = async (drive: DriveSession) => {
-    setAnalyzingId(drive.id);
-    setAnalysisResult(null);
-    const result = await analyzeDriveEfficiency(drive);
-    setAnalysisResult({ id: drive.id, text: result });
-    setAnalyzingId(null);
   };
 
   const formatDurationHHMM = (totalMins: number) => {
@@ -311,37 +298,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
               <span className="text-sm font-medium">View Route</span>
             </button>
 
-            <button 
-               onClick={() => handleAnalyze(drive)}
-               disabled={analyzingId === drive.id}
-               className="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg shadow-lg shadow-indigo-900/20 flex items-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-               {analyzingId === drive.id ? (
-                 <div className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-               ) : (
-                 <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
-                   <path d="M9 4.5a.75.75 0 01.721.544l.813 2.846a3.75 3.75 0 002.576 2.576l2.846.813a.75.75 0 010 1.442l-2.846.813a3.75 3.75 0 00-2.576 2.576l-.813 2.846a.75.75 0 01-1.442 0l-.813-2.846a3.75 3.75 0 00-2.576-2.576l-2.846-.813a.75.75 0 010-1.442l2.846-.813a3.75 3.75 0 002.576-2.576l.813-2.846A.75.75 0 019 4.5zM9 15a.75.75 0 01.75.75v1.5h1.5a.75.75 0 010 1.5h-1.5v1.5a.75.75 0 01-1.5 0v-1.5h-1.5a.75.75 0 010-1.5h1.5v-1.5A.75.75 0 019 15z" />
-                 </svg>
-               )}
-               <span className="text-sm font-bold">AI Insight</span>
-            </button>
           </div>
-
-          {/* AI RESULT CARD */}
-          {analysisResult && analysisResult.id === drive.id && (
-            <div className="mt-4 bg-indigo-950/40 border border-indigo-500/30 p-4 rounded-xl animate-in fade-in slide-in-from-top-2">
-              <div className="flex gap-3">
-                 <div className="bg-indigo-500/20 p-2 rounded-full h-fit">
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-indigo-300" viewBox="0 0 20 20" fill="currentColor">
-                      <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
-                    </svg>
-                 </div>
-                 <div className="text-sm text-indigo-100 leading-relaxed whitespace-pre-line">
-                   {analysisResult.text}
-                 </div>
-              </div>
-            </div>
-          )}
         </div>
       ))}
 

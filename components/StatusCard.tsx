@@ -82,40 +82,62 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
 
   if (!data) return null;
 
-  // 1. Driving State Logic
-  let state = VehicleState.Parked;
-  let stateDuration: number | null = data.parkTime;
-
-  if (data.freshness && !data.freshness.live) {
-    // The server tells us whether the car is actually answering. Trusting that
-    // beats the old `lastUpdateAge > 10` guess, which called a car asleep only
-    // after ten minutes and otherwise showed hours-old numbers as live.
-    // The age is null here on purpose: `xi3.s.age` stops advancing once the car
-    // sleeps, so any number would be invented.
-    state = VehicleState.Asleep;
-    stateDuration = data.freshness.ageSeconds;
-  } else if (data.driveTime > 1 || data.speed > 0) {
-    state = VehicleState.Driving;
-    stateDuration = data.driveTime;
-  }
-
+  // The server derives the whole verdict (activity, lock, doors, charging)
+  // from the raw i3 metrics in worker/status.ts. Recomputing any of it in the
+  // browser is what produced the old false "CHARGING" badge: `v.c.charging` is
+  // a retained metric on this firmware and stayed "yes" for six hours after the
+  // cable was unplugged.
+  const status = data.status;
   const stale = data.freshness ? !data.freshness.live : false;
+  const bodyStale = status?.bodyStale ?? stale;
 
-  // 2. Charging Logic
-  const isCharging = (data.chargePilotA || 0) > 0 && data.chargePlugStatus === 'Connected';
-  const isCharged = (data.chargePilotA || 0) === 0 && data.soc === 100;
+  const activityLabel: Record<string, string> = {
+    driving: VehicleState.Driving,
+    charging: VehicleState.Charging,
+    connected: 'Plugged In',
+    parked: VehicleState.Parked,
+    asleep: VehicleState.Asleep,
+    offline: VehicleState.Offline,
+  };
+  const state = status ? activityLabel[status.activity] ?? VehicleState.Parked
+    : stale ? VehicleState.Asleep : (data.driveTime > 1 || data.speed > 0) ? VehicleState.Driving : VehicleState.Parked;
+  const stateDuration = status
+    ? status.stateDurationS
+    : stale ? (data.freshness?.ageSeconds ?? null) : data.driveTime > 1 || data.speed > 0 ? data.driveTime : data.parkTime;
 
-  // 3. Status Badges
-  const doorStatuses = [
-    { label: 'Locked', val: data.locked, icon: data.locked ? '🔒' : '🔓', color: data.locked ? 'bg-slate-700' : 'bg-red-500 animate-pulse' },
-    { label: 'Charge Port', val: data.doorChargePort, icon: '🔌' },
-    { label: 'Door FL', val: data.doorFL, icon: '🚪' },
-    { label: 'Door FR', val: data.doorFR, icon: '🚪' },
-    { label: 'Door RL', val: data.doorRL, icon: '🚪' },
-    { label: 'Door RR', val: data.doorRR, icon: '🚪' },
-    { label: 'Hood', val: data.doorHood, icon: '🚘' },
-    { label: 'Trunk', val: data.doorTrunk, icon: '📦' },
-  ].filter(s => s.val !== undefined && (s.label === 'Locked' || s.val === true));
+  const dotColor: Record<string, string> = {
+    driving: 'bg-blue-500 animate-pulse',
+    charging: 'bg-green-400 animate-pulse',
+    connected: 'bg-teal-400',
+    parked: 'bg-green-500',
+    asleep: 'bg-purple-600',
+    offline: 'bg-slate-500',
+  };
+
+  // Doors are tri-state: an unpublished metric is "unknown", not "closed".
+  // Only open (or explicitly unknown) ones take space in the badge row.
+  const charge = status?.charging;
+  const doorEntries: Array<{ key: keyof NonNullable<typeof status>['doors']; label: string; icon: string }> = [
+    { key: 'fl', label: 'Door FL', icon: '🚪' },
+    { key: 'fr', label: 'Door FR', icon: '🚪' },
+    { key: 'rl', label: 'Door RL', icon: '🚪' },
+    { key: 'rr', label: 'Door RR', icon: '🚪' },
+    { key: 'hood', label: 'Hood', icon: '🚘' },
+    { key: 'trunk', label: 'Trunk', icon: '📦' },
+    { key: 'chargePort', label: 'Charge Port', icon: '🔌' },
+  ];
+  const openDoorBadges = status
+    ? doorEntries.filter((d) => status.doors[d.key] === true)
+    : [
+        { key: 'fl' as const, label: 'Door FL', icon: '🚪', val: data.doorFL },
+        { key: 'fr' as const, label: 'Door FR', icon: '🚪', val: data.doorFR },
+        { key: 'rl' as const, label: 'Door RL', icon: '🚪', val: data.doorRL },
+        { key: 'rr' as const, label: 'Door RR', icon: '🚪', val: data.doorRR },
+        { key: 'hood' as const, label: 'Hood', icon: '🚘', val: data.doorHood },
+        { key: 'trunk' as const, label: 'Trunk', icon: '📦', val: data.doorTrunk },
+        { key: 'chargePort' as const, label: 'Charge Port', icon: '🔌', val: data.doorChargePort },
+      ].filter((d) => d.val === true);
+  const locked = status?.locked ?? (data.locked === undefined ? null : data.locked);
 
   return (
     <div className="space-y-4">
@@ -125,11 +147,30 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
           <h2 className="text-2xl font-bold text-white tracking-tight">
             {vehicleName || data.vehicleId || 'My BMW i3'}
           </h2>
-          <div className="flex gap-1">
-            {doorStatuses.map((s, i) => (
-              <div key={i} className={`px-2 py-1 rounded-md text-[0.625rem] flex items-center gap-1 border border-slate-600 ${s.color || 'bg-slate-900/50'}`}>
+          <div className="flex flex-wrap gap-1 justify-end max-w-[55%]">
+            {locked !== null && (
+              <div
+                title={bodyStale ? '车辆休眠中，这是最后一次上报的状态' : undefined}
+                className={`px-2 py-1 rounded-md text-[0.625rem] flex items-center gap-1 border border-slate-600 ${
+                  bodyStale ? 'bg-slate-700/50 text-slate-400' : locked ? 'bg-slate-700' : 'bg-red-500 animate-pulse'
+                }`}
+              >
+                <span>{locked ? '🔒' : '🔓'}</span>
+                <span className="font-bold text-slate-300 uppercase">{locked ? 'Locked' : 'Unlocked'}</span>
+                {bodyStale && <span className="text-slate-500 normal-case">· 最后已知</span>}
+              </div>
+            )}
+            {openDoorBadges.map((s) => (
+              <div
+                key={s.key}
+                title={bodyStale ? '车辆休眠中，这是最后一次上报的状态' : undefined}
+                className={`px-2 py-1 rounded-md text-[0.625rem] flex items-center gap-1 border border-slate-600 ${
+                  bodyStale ? 'bg-slate-700/50 text-slate-400' : 'bg-red-500/80'
+                }`}
+              >
                 <span>{s.icon}</span>
-                <span className="font-bold text-slate-300 uppercase">{s.label}</span>
+                <span className="font-bold text-slate-200 uppercase">{s.label}</span>
+                {bodyStale && <span className="text-slate-500 normal-case">· 最后已知</span>}
               </div>
             ))}
           </div>
@@ -137,15 +178,19 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
 
         {/* DRIVE STATE & DURATION */}
         <div className="flex items-center gap-3 bg-slate-900/40 p-3 rounded-xl border border-slate-700/50">
-          <div className={`w-3 h-3 rounded-full ${
-            state === VehicleState.Driving ? 'bg-blue-500 animate-pulse' : 
-            state === VehicleState.Asleep ? 'bg-purple-600' : 'bg-green-500'
-          }`}></div>
+          <div className={`w-3 h-3 rounded-full ${dotColor[status?.activity ?? ''] ?? 'bg-green-500'}`}></div>
           <span className="font-bold text-sm tracking-widest uppercase">{state}</span>
           {stateDuration !== null && stateDuration !== undefined && (
             <span className="text-slate-500 text-xs">for {formatDuration(stateDuration)}</span>
           )}
-          {data.gear && <span className="ml-auto bg-slate-700 text-white font-mono font-bold px-2 py-0.5 rounded text-xs">{data.gear}</span>}
+          <span className="ml-auto flex items-center gap-1">
+            {status?.pollerMode !== null && status?.pollerMode !== undefined && (
+              <span className="bg-slate-700/70 text-slate-400 font-mono px-1.5 py-0.5 rounded text-[0.625rem]" title="xi3.s.pollermode：0 休眠 / 1 唤醒 / 2 可行驶 / 3 充电">
+                poller {status.pollerMode}
+              </span>
+            )}
+            {data.gear && <span className="bg-slate-700 text-white font-mono font-bold px-2 py-0.5 rounded text-xs">{data.gear}</span>}
+          </span>
         </div>
 
         {/* SOC, ODOMETER, RANGE */}
@@ -219,25 +264,36 @@ const StatusCard: React.FC<StatusCardProps> = ({ data, vehicleName }) => {
       <div className="bg-slate-800 rounded-2xl p-4 border border-slate-700">
         <div className="flex justify-between items-center mb-3">
           <h3 className="text-xs font-black text-slate-500 uppercase">Battery & Charging</h3>
-          {isCharging && (
+          {charge && (
             <span
+              title={charge.evidence.join('\n')}
               className={`text-[0.625rem] px-2 py-0.5 rounded-full font-bold ${
-                stale ? 'bg-slate-700 text-slate-400' : 'bg-green-500/20 text-green-400'
+                charge.active ? 'bg-green-500/20 text-green-400' :
+                charge.phase === 'charged' ? 'bg-blue-500/20 text-blue-400' :
+                charge.phase === 'connected' ? 'bg-teal-500/20 text-teal-300' : 'bg-slate-700 text-slate-400'
               }`}
             >
-              {stale ? '最后已知：充电中' : 'CHARGING'}
-            </span>
-          )}
-          {isCharged && (
-            <span
-              className={`text-[0.625rem] px-2 py-0.5 rounded-full font-bold ${
-                stale ? 'bg-slate-700 text-slate-400' : 'bg-blue-500/20 text-blue-400'
-              }`}
-            >
-              {stale ? '最后已知：已充满' : 'CHARGED'}
+              {charge.active ? 'CHARGING' : charge.phase === 'charged' ? 'CHARGED' :
+               charge.phase === 'connected' ? 'PLUGGED IN' : charge.phase === 'unknown' ? '充电状态未知' : 'NOT PLUGGED'}
+              {bodyStale && charge.phase !== 'disconnected' ? ' · 最后已知' : ''}
             </span>
           )}
         </div>
+        {charge && (charge.active || charge.phase === 'connected' || charge.phase === 'charged') && (
+          <div className="grid grid-cols-4 gap-1 mb-3 pb-3 border-b border-slate-700/60">
+            {[
+              { label: 'Charge Power', val: charge.chargePowerKw === null ? '—' : `${charge.chargePowerKw.toFixed(2)} kW` },
+              { label: 'Pilot', val: charge.pilotA === null ? '—' : `${charge.pilotA} A` },
+              { label: 'Grid', val: charge.gridPowerKw === null ? '—' : `${charge.gridPowerKw.toFixed(2)} kW` },
+              { label: 'Cable', val: !charge.cableCapacityA ? '—' : `${charge.cableCapacityA} A` },
+            ].map((m) => (
+              <div key={m.label} className="text-center bg-slate-900/30 rounded-lg py-1">
+                <div className="text-[0.6875rem] font-mono font-bold text-green-300">{m.val}</div>
+                <div className="text-[0.4375rem] text-slate-500 uppercase">{m.label}</div>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-2">
             <div className="flex justify-between text-xs">

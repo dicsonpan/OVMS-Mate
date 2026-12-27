@@ -54,6 +54,11 @@ export interface ChargeSession {
   avgPower: number;
   maxPower: number;
   chartData: ChargeChartPoint[];
+  /** Server-computed cost using the vehicle timezone and the real power curve. */
+  serverCost?: number | null;
+  currency?: string | null;
+  /** Per-tariff-segment split of the server cost. */
+  costBreakdown?: Array<{ rate: number; energyKwh: number; cost: number; minutes: number }>;
 }
 
 export interface TelemetryData {
@@ -147,6 +152,61 @@ export interface TelemetryData {
    * this instead of guessing, so a stale reading never looks live.
    */
   freshness?: { live: boolean; reason: string; ageSeconds: number | null };
+  /** Server-side verdict on what the car is doing; mirrors worker/status.ts. */
+  status?: VehicleStatus;
+}
+
+// --- DERIVED VEHICLE STATUS (server-derived, do not recompute in the UI) ---
+
+export interface DoorMap {
+  fl: boolean | null;
+  fr: boolean | null;
+  rl: boolean | null;
+  rr: boolean | null;
+  hood: boolean | null;
+  trunk: boolean | null;
+  chargePort: boolean | null;
+}
+
+export type ChargePhase = 'charging' | 'connected' | 'charged' | 'disconnected' | 'unknown';
+
+export interface ChargeSignals {
+  phase: ChargePhase;
+  active: boolean;
+  plugged: boolean | null;
+  pilotA: number | null;
+  cableCapacityA: number | null;
+  readyToCharge: boolean | null;
+  acCurrentA: number | null;
+  gridPowerKw: number | null;
+  batteryPowerKw: number | null;
+  chargePowerKw: number | null;
+  dc: boolean;
+  evidence: string[];
+}
+
+export type VehicleActivity =
+  | 'driving' | 'charging' | 'connected' | 'parked' | 'asleep' | 'offline';
+
+/** The authoritative, server-derived state of the car at one instant. */
+export interface VehicleStatus {
+  ts: number;
+  confidence: 'live' | 'last-known' | 'unknown';
+  freshness: { live: boolean; reason: string; ageSeconds: number | null; gpsFix: boolean; satCount: number | null };
+  activity: VehicleActivity;
+  stateDurationS: number | null;
+  pollerMode: number | null;
+  carAwake: boolean;
+  carOn: boolean;
+  obdAlive: boolean | null;
+  v3Connected: boolean | null;
+  locked: boolean | null;
+  doors: DoorMap;
+  openDoors: string[];
+  anyOpen: boolean;
+  bodyStale: boolean;
+  charging: ChargeSignals;
+  signals: Record<string, string | number | boolean | null>;
 }
 
 // --- COST & TARIFF CONFIGURATION ---
@@ -177,6 +237,8 @@ export interface OvmsConfig {
   // Fallback rate when a session does not match any charging location.
   costPerKwh?: number;
   currency?: string;
+  /** IANA timezone of the vehicle; tariff segments are in this local time. */
+  timezone?: string;
 
   locations?: ChargingLocation[];
 }

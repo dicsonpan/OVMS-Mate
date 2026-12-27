@@ -129,6 +129,7 @@ const Shell: React.FC = () => {
       vehicleName: vehicles.find((v) => v.id === selectedId)?.name,
       costPerKwh: defaultRate,
       currency,
+      timezone: vehicles.find((v) => v.id === selectedId)?.timezone ?? 'Asia/Shanghai',
       locations: locations.map((l) => ({
         id: l.id,
         name: l.name,

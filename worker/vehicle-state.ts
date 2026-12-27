@@ -16,6 +16,8 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { buildSnapshot, freshness } from './metrics';
+import { deriveStatus } from './status';
+import { computeChargeCost } from './cost';
 import {
   emptyTripState,
   step,
@@ -145,7 +147,18 @@ function latestKey(s: Snapshot): string {
     s.obdAlive === null ? '~' : s.obdAlive ? 1 : 0,
     s.v3Connected === null ? '~' : s.v3Connected ? 1 : 0,
     s.charging ? 1 : 0,
+    s.chargePhase,
+    s.chargePlugged === null ? '~' : s.chargePlugged ? 1 : 0,
+    // Locks and doors live inside `payload`, not in typed columns. Without
+    // these keys the hot row would not refresh until the 1-minute heartbeat,
+    // so opening a door would take up to a minute to appear on the dashboard.
+    s.locked === null ? '~' : s.locked ? 1 : 0,
+    (Object.keys(s.doors) as Array<keyof typeof s.doors>)
+      .map((k) => (s.doors[k] === null ? '~' : s.doors[k] ? 1 : 0))
+      .join(''),
     s.gpsLock === null ? '~' : s.gpsLock ? 1 : 0,
+    r(s.pilotA, 1),
+    r(s.gridPowerKw, 2),
     r(s.soc, 0),
     r(s.powerKw, 1),
     r(s.speedKmh, 0),
@@ -220,9 +233,14 @@ export class VehicleState extends DurableObject<Env> {
     if (url.pathname === '/stream') {
       return this.handleStream(request);
     }
-    if (url.pathname === '/latest') {
+    if (url.pathname === '/latest' || url.pathname === '/status') {
       const snap = await this.currentSnapshot();
-      return Response.json(snap ? { snapshot: snap, freshness: freshness(snap) } : { snapshot: null });
+      if (!snap) return Response.json({ snapshot: null, status: null });
+      const fresh = freshness(snap);
+      const status = deriveStatus(snap, fresh);
+      return url.pathname === '/status'
+        ? Response.json({ status })
+        : Response.json({ snapshot: snap, freshness: fresh, status });
     }
     return new Response('not found', { status: 404 });
   }
@@ -597,7 +615,17 @@ export class VehicleState extends DurableObject<Env> {
       const c = result.finishedCharge;
       const sum = summariseCharge(c, this.trip.packCapacityKwh);
       if (sum.worthKeeping) {
-        const cost = await this.computeCost(userId, c.lat, c.lng, sum.addedKwhGrid ?? sum.addedKwhBattery, c.startMs, c.endMs);
+        const cost = await this.computeCost({
+          userId,
+          vehicleId,
+          chargeId: c.id,
+          lat: c.lat,
+          lng: c.lng,
+          locationName: c.location,
+          kwh: sum.addedKwhGrid ?? sum.addedKwhBattery,
+          startMs: c.startMs,
+          endMs: c.endMs,
+        });
         stmts.push(
           db
             .prepare(
@@ -649,90 +677,25 @@ export class VehicleState extends DurableObject<Env> {
   }
 
   /**
-   * Works out what a charging session cost by finding the user's charging
-   * location whose geofence contains the session, then walking the tariff
-   * segments over the session's wall-clock span.
+   * Works out what a charging session cost. The tariff rules live in
+   * `worker/cost.ts` so the read API can use exactly the same calculation for
+   * legacy rows whose cost was never written.
    */
-  private async computeCost(
-    userId: string,
-    lat: number | null,
-    lng: number | null,
-    kwh: number,
-    startMs: number,
-    endMs: number,
-  ): Promise<{ cost: number; currency: string; locationId: string } | null> {
-    if (!kwh || kwh <= 0) return null;
-    const locations = await this.env.DB.prepare(
-      `SELECT id, lat, lng, radius_m, is_flat_rate, flat_rate, currency
-         FROM charging_locations WHERE user_id = ?1`,
-    )
-      .bind(userId)
-      .all<{
-        id: string;
-        lat: number | null;
-        lng: number | null;
-        radius_m: number;
-        is_flat_rate: number;
-        flat_rate: number | null;
-        currency: string;
-      }>();
-
-    let chosen: (typeof locations.results)[number] | null = null;
-    if (lat !== null && lng !== null) {
-      for (const loc of locations.results) {
-        if (loc.lat === null || loc.lng === null) continue;
-        const R = 6_371_000;
-        const toRad = (d: number) => (d * Math.PI) / 180;
-        const dLat = toRad(loc.lat - lat);
-        const dLng = toRad(loc.lng - lng);
-        const s =
-          Math.sin(dLat / 2) ** 2 +
-          Math.cos(toRad(lat)) * Math.cos(toRad(loc.lat)) * Math.sin(dLng / 2) ** 2;
-        if (2 * R * Math.asin(Math.sqrt(s)) <= loc.radius_m) {
-          chosen = loc;
-          break;
-        }
-      }
-    }
-    if (!chosen && locations.results.length === 1) chosen = locations.results[0];
-    if (!chosen) return null;
-
-    if (chosen.is_flat_rate && chosen.flat_rate !== null) {
-      return { cost: kwh * chosen.flat_rate, currency: chosen.currency, locationId: chosen.id };
-    }
-
-    const segs = await this.env.DB.prepare(
-      `SELECT start_min, end_min, rate FROM tariff_segments WHERE location_id = ?1`,
-    )
-      .bind(chosen.id)
-      .all<{ start_min: number; end_min: number; rate: number }>();
-    if (!segs.results.length) {
-      return chosen.flat_rate !== null
-        ? { cost: kwh * chosen.flat_rate, currency: chosen.currency, locationId: chosen.id }
-        : null;
-    }
-
-    // Distribute the session energy across the tariff windows it spanned.
-    const totalMs = Math.max(1, endMs - startMs);
-    let cost = 0;
-    let cursor = startMs;
-    while (cursor < endMs) {
-      const d = new Date(cursor);
-      const minuteOfDay = d.getUTCHours() * 60 + d.getUTCMinutes();
-      const seg =
-        segs.results.find(
-          (s) =>
-            s.start_min <= s.end_min
-              ? minuteOfDay >= s.start_min && minuteOfDay < s.end_min
-              : minuteOfDay >= s.start_min || minuteOfDay < s.end_min,
-        ) ?? segs.results[0];
-      // Advance to the end of the current minute so we do not loop forever.
-      const nextMinute = Math.floor(cursor / 60000) * 60000 + 60000;
-      const sliceEnd = Math.min(endMs, nextMinute);
-      cost += ((sliceEnd - cursor) / totalMs) * kwh * seg.rate;
-      cursor = sliceEnd;
-    }
-    return { cost, currency: chosen.currency, locationId: chosen.id };
+  private async computeCost(input: {
+    userId: string;
+    vehicleId: string;
+    chargeId: string;
+    lat: number | null;
+    lng: number | null;
+    locationName: string | null;
+    kwh: number;
+    startMs: number;
+    endMs: number;
+  }): Promise<{ cost: number; currency: string; locationId: string } | null> {
+    const result = await computeChargeCost(this.env, input);
+    return result
+      ? { cost: result.cost, currency: result.currency, locationId: result.locationId }
+      : null;
   }
 
   // -------------------------------------------------------------------------
@@ -884,7 +847,15 @@ export class VehicleState extends DurableObject<Env> {
     void this.currentSnapshot().then((snap) => {
       if (!snap) return;
       try {
-        server.send(JSON.stringify({ type: 'snapshot', snapshot: snap, freshness: freshness(snap) }));
+        const fresh = freshness(snap);
+        server.send(
+          JSON.stringify({
+            type: 'snapshot',
+            snapshot: snap,
+            freshness: fresh,
+            status: deriveStatus(snap, fresh),
+          }),
+        );
       } catch {
         /* socket already gone */
       }
@@ -894,10 +865,12 @@ export class VehicleState extends DurableObject<Env> {
   }
 
   private broadcast(snap: Snapshot): void {
+    const fresh = freshness(snap);
     const payload = JSON.stringify({
       type: 'snapshot',
       snapshot: snap,
-      freshness: freshness(snap),
+      freshness: fresh,
+      status: deriveStatus(snap, fresh),
     });
     for (const ws of this.ctx.getWebSockets()) {
       try {

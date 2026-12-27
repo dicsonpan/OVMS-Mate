@@ -1,5 +1,5 @@
 /**
- * Settings: charging tariffs, AI provider, account.
+ * Settings: charging tariffs, API tokens, account.
  *
  * Charging locations live in the database (they used to sit in localStorage
  * and were therefore lost when the browser data was cleared). The fallback
@@ -8,7 +8,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { api, ApiError, type AiConfig, type ChargingLocation } from '../services/api';
+import { api, ApiError, type ChargingLocation } from '../services/api';
 import { useAuth } from '../services/auth';
 
 const inputClass =
@@ -40,25 +40,22 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [ai, setAi] = useState<AiConfig | null>(null);
-  const [provider, setProvider] = useState<'gemini' | 'openai'>('gemini');
-  const [baseUrl, setBaseUrl] = useState('');
-  const [model, setModel] = useState('');
-  const [apiKey, setApiKey] = useState('');
-  const [showKey, setShowKey] = useState(false);
+  // Personal access tokens let an agent read car data from ovmsmate.com.
+  const [tokens, setTokens] = useState<import('../services/api').ApiToken[]>([]);
+  const [tokenName, setTokenName] = useState('');
+  const [mintedToken, setMintedToken] = useState<string | null>(null);
+
+  const loadTokens = async () => {
+    try {
+      const res = await api.tokens.list();
+      setTokens(res.tokens);
+    } catch {
+      /* a failed list must not break settings */
+    }
+  };
 
   useEffect(() => {
-    api.ai
-      .config()
-      .then((res) => {
-        setAi(res.config);
-        if (res.config) {
-          setProvider(res.config.provider);
-          setBaseUrl(res.config.baseUrl ?? '');
-          setModel(res.config.model ?? '');
-        }
-      })
-      .catch(() => undefined);
+    void loadTokens();
   }, []);
 
   const addLocation = async (e: React.FormEvent) => {
@@ -128,38 +125,33 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     }
   };
 
-  const saveAi = async (e: React.FormEvent) => {
+  const createToken = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     setNotice(null);
+    setMintedToken(null);
     try {
-      await api.ai.saveConfig({
-        provider,
-        baseUrl: provider === 'openai' ? baseUrl || null : null,
-        model: model || null,
-        apiKey: apiKey || undefined,
-      });
-      setApiKey('');
-      const res = await api.ai.config();
-      setAi(res.config);
-      setNotice('AI 配置已保存');
+      const res = await api.tokens.create(tokenName || 'agent');
+      setMintedToken(res.token);
+      setTokenName('');
+      await loadTokens();
+      setNotice('Token 已创建，请立即复制保存');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '保存失败');
+      setError(err instanceof ApiError ? err.message : '创建失败');
     } finally {
       setBusy(false);
     }
   };
 
-  const clearAi = async () => {
+  const revokeToken = async (id: string) => {
     setBusy(true);
     setError(null);
     try {
-      await api.ai.clearConfig();
-      setAi(null);
-      setApiKey('');
+      await api.tokens.revoke(id);
+      await loadTokens();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '清除失败');
+      setError(err instanceof ApiError ? err.message : '撤销失败');
     } finally {
       setBusy(false);
     }
@@ -312,106 +304,70 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </form>
       </div>
 
-      {/* AI */}
-      <form onSubmit={saveAi} className="bg-slate-800 rounded-2xl p-5 border border-slate-700 space-y-4">
-        <h3 className="font-bold text-white">AI 配置</h3>
+      {/* Personal access tokens */}
+      <div className="bg-slate-800 rounded-2xl p-5 border border-slate-700 space-y-4">
+        <h3 className="font-bold text-white">API Token（智能体接入）</h3>
         <p className="text-xs text-slate-500 leading-relaxed">
-          API Key 加密保存在服务端，不会回传到浏览器。用于「行程 → AI Insight」。
+          用 token 在 ovmsmate.com 上读取车辆状态、实时指标、行程与充电记录，
+          供 WorkBuddy 的 ovmsmate skill 或其他 agent 做数据分析。
+          <code className="text-slate-400"> Authorization: Bearer &lt;token&gt; </code>
         </p>
 
-        <div className="flex bg-slate-900 rounded-lg p-1 border border-slate-700">
-          <button
-            type="button"
-            onClick={() => setProvider('gemini')}
-            className={`flex-1 py-2 rounded-md text-sm font-bold ${
-              provider === 'gemini' ? 'bg-indigo-600 text-white' : 'text-slate-400'
-            }`}
-          >
-            Google Gemini
-          </button>
-          <button
-            type="button"
-            onClick={() => setProvider('openai')}
-            className={`flex-1 py-2 rounded-md text-sm font-bold ${
-              provider === 'openai' ? 'bg-indigo-600 text-white' : 'text-slate-400'
-            }`}
-          >
-            OpenAI 兼容
-          </button>
-        </div>
-
-        {provider === 'openai' && (
-          <>
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Base URL（必须 https）</label>
-              <input
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                className={`${inputClass} font-mono text-sm`}
-                placeholder="https://api.siliconflow.cn/v1"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">模型</label>
-              <input
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                className={`${inputClass} font-mono text-sm`}
-                placeholder="deepseek-ai/DeepSeek-V3"
-              />
-            </div>
-          </>
-        )}
-
-        {provider === 'gemini' && (
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">模型（可选）</label>
-            <input
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className={`${inputClass} font-mono text-sm`}
-              placeholder="gemini-2.5-flash"
-            />
+        {mintedToken && (
+          <div className="bg-green-950/40 border border-green-500/40 rounded-lg p-3 space-y-2">
+            <div className="text-xs text-green-300 font-bold">只显示这一次，请立即复制：</div>
+            <div className="font-mono text-xs text-white break-all select-all">{mintedToken}</div>
+            <button
+              type="button"
+              onClick={() => { void navigator.clipboard?.writeText(mintedToken); setNotice('已复制 Token'); }}
+              className="text-xs bg-green-700 hover:bg-green-600 text-white px-3 py-1.5 rounded-lg font-bold"
+            >
+              复制
+            </button>
           </div>
         )}
 
-        <div>
-          <label className="block text-xs text-slate-400 mb-1">
-            API Key {ai?.hasApiKey ? '（已保存，留空则不修改）' : ''}
-          </label>
+        <form onSubmit={createToken} className="flex gap-2">
           <input
-            type={showKey ? 'text' : 'password'}
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            className={`${inputClass} font-mono text-sm`}
-            placeholder={ai?.hasApiKey ? '••••••••' : '粘贴 API Key'}
+            value={tokenName}
+            onChange={(e) => setTokenName(e.target.value)}
+            className={`${inputClass} flex-1`}
+            placeholder="用途备注，例如 workbuddy"
           />
-          <label className="flex items-center gap-2 text-xs text-slate-500 mt-2">
-            <input type="checkbox" checked={showKey} onChange={(e) => setShowKey(e.target.checked)} />
-            显示密钥
-          </label>
-        </div>
-
-        <div className="flex gap-2">
           <button
             type="submit"
             disabled={busy}
-            className="flex-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold py-2.5 rounded-lg text-sm"
+            className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold px-4 py-2.5 rounded-lg text-sm whitespace-nowrap"
           >
-            保存
+            生成 Token
           </button>
-          {ai && (
-            <button
-              type="button"
-              onClick={() => void clearAi()}
-              disabled={busy}
-              className="bg-slate-700 hover:bg-slate-600 text-white font-bold px-4 py-2.5 rounded-lg text-sm"
-            >
-              清除
-            </button>
+        </form>
+
+        <div className="space-y-2">
+          {tokens.map((t) => (
+            <div key={t.id} className="bg-slate-900/50 border border-slate-700 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-white truncate">{t.name}</div>
+                <div className="text-[0.625rem] text-slate-500 font-mono">
+                  {t.id.slice(0, 8)}… · 创建 {new Date(t.created_at).toLocaleDateString()}
+                  {t.last_used_at ? ` · 最近使用 ${new Date(t.last_used_at).toLocaleDateString()}` : ' · 未使用'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void revokeToken(t.id)}
+                disabled={busy}
+                className="text-xs text-red-400 hover:text-red-300 disabled:opacity-50 shrink-0"
+              >
+                撤销
+              </button>
+            </div>
+          ))}
+          {tokens.length === 0 && (
+            <p className="text-xs text-slate-500">还没有 token。生成后即可用 <code className="font-mono">curl -H "Authorization: Bearer …" https://ovmsmate.com/api/v1/vehicles</code> 读取。</p>
           )}
         </div>
-      </form>
+      </div>
 
       <div className="text-center text-xs text-slate-600">OVMS Mate · 内测版</div>
     </div>

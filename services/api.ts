@@ -56,8 +56,6 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 const get = <T>(path: string) => request<T>(path);
 const post = <T>(path: string, body?: unknown) =>
   request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
-const put = <T>(path: string, body: unknown) =>
-  request<T>(path, { method: 'PUT', body: JSON.stringify(body) });
 const patch = <T>(path: string, body: unknown) =>
   request<T>(path, { method: 'PATCH', body: JSON.stringify(body) });
 const del = <T>(path: string) => request<T>(path, { method: 'DELETE' });
@@ -128,6 +126,8 @@ export interface LatestResponse {
   latest: Record<string, unknown> | null;
   metrics: Record<string, string>;
   freshness: Freshness;
+  /** Derived lock/door/charging/activity verdict; see worker/status.ts. */
+  status?: import('../types').VehicleStatus;
 }
 
 export interface Freshness {
@@ -191,12 +191,14 @@ export interface ChargingLocation {
   segments: TariffSegment[];
 }
 
-export interface AiConfig {
-  provider: 'gemini' | 'openai';
-  baseUrl: string | null;
-  model: string | null;
-  hasApiKey: boolean;
-  updatedAt: string;
+export interface ApiToken {
+  id: string;
+  name: string;
+  scopes: string;
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -338,23 +340,10 @@ export const api = {
     remove: (id: string) => del<{ ok: boolean }>(`/api/locations/${id}`),
   },
 
-  ai: {
-    config: () => get<{ config: AiConfig | null }>('/api/ai/config'),
-    saveConfig: (input: {
-      provider: 'gemini' | 'openai';
-      baseUrl?: string | null;
-      model?: string | null;
-      apiKey?: string;
-    }) => put<{ ok: boolean }>('/api/ai/config', input),
-    clearConfig: () => del<{ ok: boolean }>('/api/ai/config'),
-    analyze: (drive: {
-      distance: number;
-      duration: number;
-      consumption: number;
-      efficiency: number;
-      startSoc: number;
-      endSoc: number | null;
-    }) => post<{ text: string }>('/api/ai/analyze', { drive }),
+  tokens: {
+    list: () => get<{ tokens: ApiToken[] }>('/api/tokens'),
+    create: (name: string) => post<{ ok: boolean; token: string; id: string }>('/api/tokens', { name }),
+    revoke: (id: string) => del<{ ok: boolean }>(`/api/tokens/${id}`),
   },
 };
 

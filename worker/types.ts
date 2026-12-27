@@ -1,5 +1,7 @@
 /** Shared types for the OVMS Mate Worker. */
 
+import type { ChargePhase, DoorMap } from './status';
+
 export interface Env {
   // bindings
   DB: D1Database;
@@ -88,6 +90,15 @@ export interface Snapshot {
   tempCabin: number | null;
   charging: boolean;
   chargePowerKw: number | null;
+  /** Derived from the i3-specific charging signals; see worker/status.ts. */
+  chargePhase: ChargePhase;
+  chargePlugged: boolean | null;
+  pilotA: number | null;
+  gridPowerKw: number | null;
+  /** `v.e.locked`, tri-state: an unpublished metric is null, not "unlocked". */
+  locked: boolean | null;
+  /** `v.d.*`, tri-state for the same reason. */
+  doors: DoorMap;
   /**
    * Whether the module currently has a GNSS fix.
    *

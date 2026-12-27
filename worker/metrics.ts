@@ -11,37 +11,27 @@
  * entirely (POLLSTATE_SHUTDOWN). Metrics therefore stay *defined* but become
  * stale. We never present those as live: every snapshot carries pollerMode,
  * carAwake and dataAgeS, and the UI is expected to render them.
+ *
+ * Charging / lock / door decisions are NOT made here; they come from
+ * `worker/status.ts`, the single source of truth shared by the REST API, the
+ * WebSocket stream and the agent API.
  */
 
 import type { IngestMetric, Snapshot } from './types';
+import {
+  deriveChargeSignals,
+  metricBool,
+  metricNum,
+  parseMetricValue,
+  DOOR_METRICS,
+  type DoorMap,
+  type ParsedValue,
+} from './status';
 
-const TRUE_WORDS = new Set(['yes', 'true', 'on', 'connected', 'online', '1']);
-const FALSE_WORDS = new Set(['no', 'false', 'off', 'not connected', 'offline', '0']);
+export type { ParsedValue } from './status';
 
-export type ParsedValue = number | boolean | string | null;
-
-/**
- * Parses one OVMS metric value.
- *   "96.30%"      -> 96.3
- *   "-7.2kW"      -> -7.2
- *   "yes"         -> true
- *   "Not connected" -> "Not connected"
- *   "Type 2"      -> "Type 2"   (leading-number extraction must not eat this)
- */
-export function parseMetricValue(raw: string): ParsedValue {
-  const s = raw.trim();
-  if (s === '') return null;
-  const lower = s.toLowerCase();
-  if (TRUE_WORDS.has(lower)) return true;
-  if (FALSE_WORDS.has(lower)) return false;
-
-  // Only treat it as a number when the string *starts* with a number, so
-  // values like "Type 2" or "0,1,2,3" stay strings.
-  const m = /^[-+]?\d+(\.\d+)?([eE][-+]?\d+)?/.exec(s);
-  if (!m) return s;
-  const n = Number(m[0]);
-  return Number.isFinite(n) ? n : s;
-}
+/** Re-exported for callers that only need the primitive parser. */
+export { parseMetricValue } from './status';
 
 function num(v: ParsedValue | undefined): number | null {
   if (typeof v === 'number') return v;
@@ -54,14 +44,10 @@ function bool(v: ParsedValue | undefined): boolean | null {
   if (typeof v === 'number') return v !== 0;
   if (typeof v === 'string') {
     const l = v.toLowerCase();
-    if (TRUE_WORDS.has(l)) return true;
-    if (FALSE_WORDS.has(l)) return false;
+    if (['yes', 'true', 'on', 'connected', 'online', '1', 'closed'].includes(l)) return true;
+    if (['no', 'false', 'off', 'not connected', 'offline', '0', 'open'].includes(l)) return false;
   }
   return null;
-}
-
-function str(v: ParsedValue | undefined): string | null {
-  return typeof v === 'string' ? v : null;
 }
 
 /**
@@ -90,23 +76,20 @@ export function buildSnapshot(
 
   const pollerMode = num(p['xi3.s.pollermode']);
   const ageMin = num(p['xi3.s.age']);
+  const dataAgeS = ageMin === null ? null : Math.round(ageMin * 60);
 
-  // The i3 module sets v.c.state / v.c.charging; fall back to the plug + pilot
-  // + power combination when the standard metrics are not published.
-  const stdCharging = bool(p['v.c.charging']);
-  const stateStr = str(p['v.c.state']);
-  const plugConnected = (() => {
-    const v = str(p['xi3.v.c.chargeplugstatus']);
-    if (v) return /connect/i.test(v) && !/not\s*connect/i.test(v);
-    const b = bool(p['v.c.chargeplugstatus']);
-    return b;
-  })();
-  const pilotA = num(p['xi3.v.c.pilotsignal']);
-  const powerKw = num(p['v.b.power']);
-  const charging =
-    stdCharging === true ||
-    (stateStr !== null && /charg/i.test(stateStr) && !/not\s*charg/i.test(stateStr)) ||
-    (plugConnected === true && (pilotA ?? 0) > 0 && (powerKw ?? 0) < -0.1);
+  // `xi3.s.pollermode` is the honest liveness signal on this car. `v.c.charging`
+  // / `v.c.state` are retained metrics that the i3 module does not clear (and
+  // on firmware 3.3.006 are not even published), so using them here once kept
+  // a phantom charge session open for six hours with the cable unplugged.
+  const carAwake = bool(p['v.e.awake']) ?? false;
+  const carOn = bool(p['v.e.on']) ?? false;
+  const obdAlive = metricBool(merged, 'xi3.v.e.obdtraffic') ?? metricBool(merged, 'xi3.v.e.obdisalive');
+  const v3Connected = bool(p['s.v3.connected']);
+  const live =
+    v3Connected !== false &&
+    (pollerMode !== null ? pollerMode > 0 : obdAlive !== null ? obdAlive : carAwake || carOn);
+  const charge = deriveChargeSignals(merged, live);
 
   // GPS.
   //
@@ -138,22 +121,30 @@ export function buildSnapshot(
     delete raw['v.p.direction'];
   }
 
+  const doors = {} as DoorMap;
+  for (const key of Object.keys(DOOR_METRICS) as Array<keyof DoorMap>) {
+    doors[key] = metricBool(raw, DOOR_METRICS[key]);
+  }
+
   return {
     ts,
     pollerMode,
-    carAwake: bool(p['v.e.awake']) ?? false,
-    carOn: bool(p['v.e.on']) ?? false,
-    obdAlive: bool(p['xi3.v.e.obdtraffic']),
+    carAwake,
+    carOn,
+    // `xi3.v.e.obdisalive` is what firmware 3.3.006 publishes; older builds
+    // used `xi3.v.e.obdtraffic`. Accept both -- reading only the latter left
+    // this column NULL on the live car.
+    obdAlive,
     // xi3.s.age is published in minutes; we keep seconds internally.
-    dataAgeS: ageMin === null ? null : Math.round(ageMin * 60),
-    v3Connected: bool(p['s.v3.connected']),
+    dataAgeS,
+    v3Connected,
 
     soc: num(p['v.b.soc']),
     socActual: num(p['xi3.v.b.soc.actual']),
-    rangeEstKm: num(p['xi3.v.b.range.bc']) ?? num(p['v.b.range.est']),
+    rangeEstKm: metricNum(raw, 'xi3.v.b.range.bc') ?? num(p['v.b.range.est']),
     odometerKm: num(p['v.p.odometer']),
     speedKmh: num(p['v.p.speed']),
-    powerKw,
+    powerKw: num(p['v.b.power']),
     voltageV: num(p['v.b.voltage']),
     currentA: num(p['v.b.current']),
     voltage12v: num(p['v.b.12v.voltage']),
@@ -161,8 +152,14 @@ export function buildSnapshot(
     tempAmbient: num(p['v.e.temp']),
     tempCabin: num(p['v.e.cabintemp']),
 
-    charging,
-    chargePowerKw: charging ? (powerKw === null ? null : Math.abs(powerKw)) : null,
+    charging: charge.active,
+    chargePowerKw: charge.chargePowerKw,
+    chargePhase: charge.phase,
+    chargePlugged: charge.plugged,
+    pilotA: charge.pilotA,
+    gridPowerKw: charge.gridPowerKw,
+    locked: metricBool(raw, 'v.e.locked'),
+    doors,
 
     gpsLock,
     satCount,
@@ -237,28 +234,52 @@ export function freshness(s: Snapshot, nowMs = Date.now()): {
  * (`server.v3 metrics.immediately`). Kept here so the onboarding instructions
  * and the code agree.
  *
- * `v.p.gpslock` and `v.p.satcount` matter here for a reason that is easy to
- * miss: the position gate in `buildSnapshot` depends on them. Without
- * `v.p.gpslock` in this list, a module that has just acquired a fix publishes
- * its coordinates on the next scheduled update rather than at once, and one
- * that has just lost the fix keeps the old coordinates in our merged metric
- * map until something else flushes it.
+ * Why each group matters:
+ *  * `v.p.gpslock` / `v.p.satcount` gate the position in `buildSnapshot`.
+ *    Without them a newly acquired fix waits for the next scheduled update.
+ *  * `v.e.locked` and `v.d.*` are the lock/door badges. Sleeping cars do not
+ *    republish them, so a missed change is a missed badge.
+ *  * the `xi3.v.c.*` family is the *only* trustworthy charging evidence on
+ *    this firmware; the generic `v.c.charging` / `v.c.state` are retained.
+ *  * `s.v3.connected` and `xi3.s.age` let freshness react immediately.
  */
 export const IMMEDIATE_METRICS = [
   'v.p.speed',
   'v.b.power',
   'v.b.soc',
+  'v.b.voltage',
+  'v.b.current',
   'v.e.on',
   'v.e.awake',
   'v.e.locked',
+  'v.e.gear',
   'v.c.charging',
   'v.c.state',
+  'v.c.pilot',
+  'v.c.time',
+  's.v3.connected',
   'xi3.s.pollermode',
+  'xi3.s.age',
+  'xi3.v.e.obdisalive',
+  'xi3.v.e.obdtraffic',
   'xi3.v.c.chargeplugstatus',
   'xi3.v.c.pilotsignal',
+  'xi3.v.c.readytocharge',
+  'xi3.v.c.chargecablecapacity',
+  'xi3.v.c.current.phase1',
+  'xi3.v.c.current.phase2',
+  'xi3.v.c.current.phase3',
+  'xi3.v.c.voltage.phase1',
+  'xi3.v.c.voltage.phase2',
+  'xi3.v.c.voltage.phase3',
+  'xi3.v.c.current.dc',
+  'xi3.v.c.voltage.dc',
+  'xi3.v.c.dc.inprogress',
+  'xi3.v.b.soc.actual',
   'v.d.*',
   'v.p.latitude',
   'v.p.longitude',
   'v.p.gpslock',
   'v.p.satcount',
+  'v.p.location',
 ];

@@ -20,7 +20,9 @@ import {
 } from './lib';
 import { mintMqttTenant, requireVerifiedSession } from './auth';
 import { betaStatusOf } from './beta';
-import { freshness, IMMEDIATE_METRICS } from './metrics';
+import { enrichChargeCosts } from './cost';
+import { buildSnapshot, freshness, IMMEDIATE_METRICS } from './metrics';
+import { deriveStatus } from './status';
 import type { Env, SessionUser } from './types';
 
 // ---------------------------------------------------------------------------
@@ -40,7 +42,7 @@ interface VehicleRow {
   created_at: string;
 }
 
-async function ownedVehicle(
+export async function ownedVehicle(
   env: Env,
   user: SessionUser,
   vehicleId: string,
@@ -450,32 +452,17 @@ export async function handleLatest(
   if (!row) return json({ latest: null });
 
   const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : {};
-  // Read the fix state back out of the stored metric map. `v.p.gpslock` is what
-  // `buildSnapshot` gates the position on, so reporting it here keeps the REST
-  // endpoint and the WebSocket stream telling the same story.
-  const lockRaw = typeof payload['v.p.gpslock'] === 'string' ? payload['v.p.gpslock'] : undefined;
-  const gpsLock =
-    lockRaw === undefined ? null : /^(yes|true|on|1)$/i.test(lockRaw.trim()) ? true : false;
-  const sats = parseFloat(payload['v.p.satcount'] ?? '');
+  // Rebuild the same typed snapshot the Durable Object builds from a live
+  // batch. Going through `buildSnapshot` (rather than hand-picking a few
+  // fields) means the REST endpoint and the WebSocket stream derive charging,
+  // locks, doors, GPS fix and freshness from exactly the same rules.
+  const snap = buildSnapshot([], Number(row.ts_ms), payload);
+  const fresh = freshness(snap);
   return json({
     latest: row,
     metrics: payload,
-    freshness: freshness({
-      ts: Number(row.ts_ms),
-      pollerMode: (row.poller_mode as number) ?? null,
-      carAwake: Boolean(row.car_awake),
-      carOn: Boolean(row.car_on),
-      obdAlive: row.obd_alive === null ? null : Boolean(row.obd_alive),
-      dataAgeS: (row.data_age_s as number) ?? null,
-      v3Connected: row.v3_connected === null ? null : Boolean(row.v3_connected),
-      soc: null, socActual: null, rangeEstKm: null, odometerKm: null, speedKmh: null,
-      powerKw: null, voltageV: null, currentA: null, voltage12v: null,
-      tempBattery: null, tempAmbient: null, tempCabin: null,
-      charging: false, chargePowerKw: null,
-      gpsLock, satCount: Number.isFinite(sats) ? sats : null,
-      lat: null, lng: null, elevationM: null,
-      raw: payload,
-    }),
+    freshness: fresh,
+    status: deriveStatus(snap, fresh),
   });
 }
 
@@ -659,7 +646,7 @@ export async function handleCharges(
             added_kwh_battery, added_kwh_grid, charger_efficiency, avg_power_kw,
             max_power_kw, max_pilot_a, cable_capacity_a, duration_s,
             interruption_reasons, error_codes, derating_reasons, cost, currency,
-            complete
+            tariff_location_id, complete
        FROM charges
       WHERE ${where.join(' AND ')}
       ORDER BY start_ms DESC
@@ -668,7 +655,16 @@ export async function handleCharges(
     .bind(...args, limit, offset)
     .all();
 
-  return json({ charges: rows.results });
+  // Legacy rows (and sessions closed while the D1 write quota was exhausted)
+  // have no stored cost. Compute it on read with the same rules the Durable
+  // Object uses, so the peak/valley tariff shows up in history immediately.
+  const charges = await enrichChargeCosts(
+    env,
+    auth.user.id,
+    found.vehicle.id,
+    rows.results as Array<Record<string, unknown>>,
+  );
+  return json({ charges });
 }
 
 export async function handleChargePoints(
@@ -832,85 +828,3 @@ export async function handleLocation(
 }
 
 // ---------------------------------------------------------------------------
-//  AI configuration  --  keys are encrypted at rest and never sent back
-// ---------------------------------------------------------------------------
-
-export async function handleAiConfig(request: Request, env: Env): Promise<Response> {
-  const auth = await requireVerifiedSession(request, env);
-  if ('response' in auth) return auth.response;
-  const { user } = auth;
-
-  if (request.method === 'GET') {
-    const row = await env.DB.prepare(
-      `SELECT provider, base_url, model, api_key_enc, updated_at FROM ai_configs WHERE user_id = ?1`,
-    )
-      .bind(user.id)
-      .first<{
-        provider: string;
-        base_url: string | null;
-        model: string | null;
-        api_key_enc: string | null;
-        updated_at: string;
-      }>();
-    if (!row) return json({ config: null });
-    // Never return the key itself, only whether one is set.
-    return json({
-      config: {
-        provider: row.provider,
-        baseUrl: row.base_url,
-        model: row.model,
-        hasApiKey: row.api_key_enc !== null,
-        updatedAt: row.updated_at,
-      },
-    });
-  }
-
-  if (request.method === 'PUT') {
-    if (!hasCsrfHeader(request)) return fail('missing CSRF header', 403);
-    const body = await readJson<{
-      provider?: unknown;
-      baseUrl?: unknown;
-      model?: unknown;
-      apiKey?: unknown;
-    }>(request);
-
-    const provider = body?.provider === 'openai' ? 'openai' : body?.provider === 'gemini' ? 'gemini' : null;
-    if (!provider) return fail('不支持的 AI 提供方', 400);
-    const baseUrl = body?.baseUrl === undefined ? null : cleanString(body.baseUrl, 200);
-    if (baseUrl !== null && !/^https:\/\//.test(baseUrl)) return fail('base URL 必须使用 https', 400);
-    const model = body?.model === undefined ? null : cleanString(body.model, 100);
-
-    let enc: string | null = null;
-    if (typeof body?.apiKey === 'string' && body.apiKey.trim().length > 0) {
-      if (body.apiKey.length > 512) return fail('API Key 过长', 400);
-      enc = await encryptSecret(body.apiKey.trim(), env.DATA_KEY, `ai:${user.id}`);
-    }
-
-    const existing = await env.DB.prepare(
-      `SELECT api_key_enc FROM ai_configs WHERE user_id = ?1`,
-    )
-      .bind(user.id)
-      .first<{ api_key_enc: string | null }>();
-
-    await env.DB.prepare(
-      `INSERT INTO ai_configs (user_id, provider, base_url, model, api_key_enc, updated_at)
-       VALUES (?1,?2,?3,?4,?5,?6)
-       ON CONFLICT(user_id) DO UPDATE SET
-         provider=excluded.provider, base_url=excluded.base_url, model=excluded.model,
-         api_key_enc=COALESCE(excluded.api_key_enc, ai_configs.api_key_enc),
-         updated_at=excluded.updated_at`,
-    )
-      .bind(user.id, provider, baseUrl, model, enc ?? existing?.api_key_enc ?? null, nowIso())
-      .run();
-
-    return json({ ok: true });
-  }
-
-  if (request.method === 'DELETE') {
-    if (!hasCsrfHeader(request)) return fail('missing CSRF header', 403);
-    await env.DB.prepare(`DELETE FROM ai_configs WHERE user_id = ?1`).bind(user.id).run();
-    return json({ ok: true });
-  }
-
-  return fail('method not allowed', 405);
-}
