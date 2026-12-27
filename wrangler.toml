@@ -58,11 +58,20 @@ new_sqlite_classes = ["VehicleState"]
 name = "EMAIL"
 
 # ---------------------------------------------------------------------------
-#  Routes. api.ovmsmate.com is added first so the existing Vercel-hosted apex
-#  keeps working until the new frontend is ready to take over.
+#  Routes. api.ovmsmate.com went first so the Worker could be exercised while
+#  the apex stayed on Vercel; the apex and www now serve the same Worker too,
+#  so the SPA and API share one origin on every hostname.
 # ---------------------------------------------------------------------------
 [[routes]]
 pattern = "api.ovmsmate.com"
+custom_domain = true
+
+[[routes]]
+pattern = "ovmsmate.com"
+custom_domain = true
+
+[[routes]]
+pattern = "www.ovmsmate.com"
 custom_domain = true
 
 [vars]
