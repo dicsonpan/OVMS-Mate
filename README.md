@@ -75,6 +75,7 @@ Why this shape:
 | `components/` | React UI |
 | `migrations/` | D1 schema (`0001_init.sql`, `0002_beta_access.sql`) |
 | `scripts/migrate-supabase.mjs` | One-off import of the legacy Supabase data |
+| `scripts/backfill-charge-costs.mjs` | Re-runnable backfill of `charges.cost` via the agent API |
 | `supabase_schema.sql` | The retired schema, kept only as a migration reference |
 
 ## Freshness
@@ -135,7 +136,17 @@ is pushed at once instead of waiting for the next scheduled update.
 
 The per-rate split is recomputed for display from the charge's power curve and
 shown on each session card. The browser's cost calculator only exists as a
-fallback for legacy rows that have no server-computed cost.
+fallback for legacy rows that have no server-computed cost. When the D1 write
+quota is available, `scripts/backfill-charge-costs.mjs` persists the same
+numbers into `charges.cost` (it calls `/api/v1/charges` rather than
+reimplementing the tariff logic, so it cannot drift from ingest).
+
+**D1 outages do not lose trip finalisation.** The Durable Object persists the
+state-machine verdict before attempting D1, keeps the most recent 20
+drive/charge events in a retry queue, and flushes them on the next batch, on a
+duplicate/retried batch, and on the alarm. Previously a failed write threw out
+of ingest, the retry was acknowledged as a duplicate, and a finished charge
+left an orphan `complete=0` row forever.
 
 ## Agent API
 

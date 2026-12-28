@@ -48,6 +48,22 @@ interface WriteGate {
   lastOdoKm: number | null;
 }
 
+/** One batch's D1 work, kept until it is known to have landed. */
+interface PendingWrite {
+  snap: Snapshot;
+  result: ReturnType<typeof step>;
+}
+
+/** Only batches that change the drive/charge state need retrying. */
+function hasStateEvents(r: ReturnType<typeof step>): boolean {
+  return Boolean(
+    r.finishedDrive || r.finishedCharge || r.startedDrive ||
+    r.startedCharge || r.drivePoint || r.chargePoint,
+  );
+}
+
+const MAX_PENDING = 20;
+
 const ARCHIVE_FLUSH_ROWS = 2000;
 
 /**
@@ -187,22 +203,30 @@ export class VehicleState extends DurableObject<Env> {
   private trip: TripState = emptyTripState();
   private bucket: MinuteBucket | null = null;
   private archive: Array<{ ts: number; m: Record<string, string> }> = [];
+  /**
+   * A D1 write that did not land yet. See `flushPending`: the trip state
+   * machine advances before D1 is written, so a failed write must not silently
+   * drop a drive/charge finalisation.
+   */
+  private pending: PendingWrite[] = [];
 
   private async load(): Promise<void> {
     if (this.meta) return;
-    const [meta, raw, trip, bucket, archive, gate] = await Promise.all([
+    const [meta, raw, trip, bucket, archive, gate, pending] = await Promise.all([
       this.ctx.storage.get<Meta>('meta'),
       this.ctx.storage.get<Record<string, string>>('raw'),
       this.ctx.storage.get<TripState>('trip'),
       this.ctx.storage.get<MinuteBucket>('bucket'),
       this.ctx.storage.get<Array<{ ts: number; m: Record<string, string> }>>('archive'),
       this.ctx.storage.get<WriteGate>('gate'),
+      this.ctx.storage.get<PendingWrite[]>('pending'),
     ]);
     this.meta = meta ?? null;
     this.raw = raw ?? {};
     this.trip = trip ?? emptyTripState();
     this.bucket = bucket ?? null;
     this.archive = archive ?? [];
+    this.pending = Array.isArray(pending) ? pending : [];
     // A DO deployed before write elision existed has no gate; the defaults
     // above are correct for that case (nothing suppressed yet).
     if (gate) this.gate = { ...this.gate, ...gate };
@@ -216,6 +240,7 @@ export class VehicleState extends DurableObject<Env> {
       bucket: this.bucket,
       archive: this.archive,
       gate: this.gate,
+      pending: this.pending,
     });
   }
 
@@ -283,6 +308,9 @@ export class VehicleState extends DurableObject<Env> {
     // telemetry, so we accept them and re-anchor the sequence instead.
     if (body.batch.seq <= this.trip.lastSeq) {
       if (body.batch.ts <= meta.lastTs) {
+        // A retried batch is a good opportunity to land a D1 write that failed
+        // on the first attempt (e.g. the Free-tier daily write quota).
+        await this.flushPending();
         return Response.json({ ok: true, duplicate: true });
       }
       console.warn('ingest sequence restarted, re-anchoring', {
@@ -292,6 +320,7 @@ export class VehicleState extends DurableObject<Env> {
       });
     }
     this.trip.lastSeq = body.batch.seq;
+    await this.flushPending();
 
     const dtMs = meta.lastTs > 0 ? Math.max(0, body.batch.ts - meta.lastTs) : 0;
     meta.lastTs = body.batch.ts;
@@ -307,14 +336,66 @@ export class VehicleState extends DurableObject<Env> {
     for (const m of body.batch.metrics) delta[m.n] = m.v;
     this.archive.push({ ts: body.batch.ts, m: delta });
 
-    await this.writeToD1(snap, result);
+    // Persist the state machine's verdict *before* attempting D1. Previously
+    // `writeToD1` ran first and `persist()` last, so a failed D1 write (most
+    // often the Free-tier 100k rows/day ceiling) threw out of handleIngest,
+    // the retry was acknowledged as a duplicate, and a finished charge/drive
+    // was never written -- leaving an orphan `complete=0` row forever.
+    if (hasStateEvents(result)) {
+      this.pending.push({ snap, result });
+      // A quota outage can outlast many events. Keep the most recent ones and
+      // log the loss rather than letting DO storage grow without bound.
+      if (this.pending.length > MAX_PENDING) {
+        console.warn('pending D1 events overflowed, dropping oldest', {
+          vehicleId: meta.vehicleId,
+          dropped: this.pending.length - MAX_PENDING,
+        });
+        this.pending.splice(0, this.pending.length - MAX_PENDING);
+      }
+      await this.persist();
+      await this.flushPending();
+    } else {
+      // Heartbeat-only batches are safe to drop: the next sample or the
+      // heartbeat threshold refreshes the same rows.
+      await this.writeToD1(snap, result).catch((err) => {
+        console.error('D1 heartbeat write failed (ignored)', err);
+      });
+    }
     this.updateBucket(snap);
     this.broadcast(snap);
 
     if (this.archive.length >= ARCHIVE_FLUSH_ROWS) await this.flushArchive();
     await this.persist();
 
-    return Response.json({ ok: true, live: snap.pollerMode === null ? null : snap.pollerMode > 0 });
+    return Response.json({
+      ok: true,
+      live: snap.pollerMode === null ? null : snap.pollerMode > 0,
+      pending: this.pending.length,
+    });
+  }
+
+  /**
+   * Retries the last D1 write until it succeeds. Safe to call on every batch:
+   * the statements are INSERT OR IGNORE / INSERT OR REPLACE / idempotent UPDATEs.
+   *
+   * On failure we roll the write-elision gate back too, so the retry cannot
+   * conclude "that row was already written" from a gate that moved forward
+   * just before the batch failed.
+   */
+  private async flushPending(): Promise<void> {
+    while (this.pending.length > 0) {
+      const item = this.pending[0];
+      const gateBefore = { ...this.gate };
+      try {
+        await this.writeToD1(item.snap, item.result);
+        this.pending.shift();
+        await this.persist();
+      } catch (err) {
+        this.gate = gateBefore;
+        console.error('D1 write failed; event retained for the next batch', err);
+        return;
+      }
+    }
   }
 
   private async currentSnapshot(): Promise<Snapshot | null> {
@@ -906,6 +987,9 @@ export class VehicleState extends DurableObject<Env> {
 
   override async alarm(): Promise<void> {
     await this.load();
+    // A quiet car sends no new batches, so without this a pending D1 event
+    // could wait indefinitely after the write quota resets.
+    await this.flushPending();
     if (this.bucket && Date.now() - this.bucket.bucketMs >= 120_000) {
       const b = this.bucket;
       this.bucket = null;
