@@ -1,0 +1,13 @@
+# HarmonyOS build outputs
+entry/build/
+**/build/
+**/.preview/
+**/oh_modules/
+**/node_modules/
+
+# Local signing material (never commit)
+*.p12
+*.cer
+*.p7b
+*.keystore
+build-profile.json5.local

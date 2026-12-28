@@ -1,0 +1,16 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#0F172A"
+    },
+    {
+      "name": "shell_background",
+      "value": "#0F172A"
+    },
+    {
+      "name": "error_banner",
+      "value": "#B91C1C"
+    }
+  ]
+}
