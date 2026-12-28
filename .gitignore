@@ -43,3 +43,10 @@ migration-out
 
 # WorkBuddy session memory
 .workbuddy
+
+# HarmonyOS build artifacts
+harmony/.hvigor/
+harmony/hvigor/
+
+# CodeArts Doer workspace
+.codeartsdoer/

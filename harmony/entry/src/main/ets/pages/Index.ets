@@ -31,7 +31,7 @@ struct Index {
     try {
       const netHandle: connection.NetHandle = connection.getDefaultNetSync();
       const caps: connection.NetCapabilities = connection.getNetCapabilitiesSync(netHandle);
-      const capabilities: Array<connection.NetCap> = caps.networkCap;
+      const capabilities: Array<connection.NetCap> = caps.networkCap ?? [];
       this.isOffline = !(capabilities && capabilities.includes(connection.NetCap.NET_CAPABILITY_INTERNET));
     } catch (err) {
       this.isOffline = true;
@@ -52,7 +52,12 @@ struct Index {
 
   onBackPress(): boolean {
     // Return true to consume the back event for web history; false exits the app.
-    return this.controller.accessBackward();
+    try {
+      return this.controller.accessBackward();
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'accessBackward failed: %{public}s', JSON.stringify(err));
+      return false;
+    }
   }
 
   build() {

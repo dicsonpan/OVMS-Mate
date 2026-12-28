@@ -9,5 +9,6 @@ entry/build/
 *.p12
 *.cer
 *.p7b
+*.csr
 *.keystore
 build-profile.json5.local

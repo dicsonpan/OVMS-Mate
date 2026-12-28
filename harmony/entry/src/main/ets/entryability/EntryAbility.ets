@@ -20,12 +20,16 @@ export default class EntryAbility extends UIAbility {
       }
       const mainWindow: window.Window = windowStage.getMainWindowSync();
       mainWindow.setWindowLayoutFullScreen(false);
-      mainWindow.setWindowSystemBarProperties({
-        statusBarColor: '#0F172A',
-        navigationBarColor: '#0F172A',
-        statusBarContentColor: '#F8FAFC',
-        navigationBarContentColor: '#F8FAFC'
-      });
+      try {
+        mainWindow.setWindowSystemBarProperties({
+          statusBarColor: '#0F172A',
+          navigationBarColor: '#0F172A',
+          statusBarContentColor: '#F8FAFC',
+          navigationBarContentColor: '#F8FAFC'
+        });
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'setWindowSystemBarProperties failed: %{public}s', JSON.stringify(err));
+      }
     });
   }
 
