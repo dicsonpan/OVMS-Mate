@@ -73,7 +73,7 @@ Why this shape:
 | `bridge/` | Node service that runs next to the broker: batches metrics to the Worker, applies provisioning jobs |
 | `services/` | Frontend data layer: typed API client, adapters, session context |
 | `components/` | React UI |
-| `migrations/` | D1 schema (`0001_init.sql`, `0002_beta_access.sql`) |
+| `migrations/` | D1 schema (`0001_init.sql`, `0002_beta_access.sql`, `0003_drop_ai_configs.sql`) |
 | `scripts/migrate-supabase.mjs` | One-off import of the legacy Supabase data |
 | `scripts/backfill-charge-costs.mjs` | Re-runnable backfill of `charges.cost` via the agent API |
 | `supabase_schema.sql` | The retired schema, kept only as a migration reference |
@@ -329,9 +329,8 @@ authoritative per-session cost is nevertheless computed on the server from the
 matched location's segments, the vehicle timezone and the power curve.
 
 **AI insight was removed.** Drive logs no longer call an LLM and settings no
-longer hold a provider key; the unused `ai_configs` table is left in place
-rather than forcing a write-quota-consuming migration. Data analysis is
-expected to happen through the agent API instead.
+longer hold a provider key; migration `0003_drop_ai_configs.sql` drops the
+retired table. Data analysis is expected to happen through the agent API.
 
 ## Migrating from the old Supabase deployment
 
