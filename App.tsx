@@ -24,6 +24,7 @@ import AdminPanel from './components/AdminPanel';
 import VehiclePanel from './components/VehiclePanel';
 import SettingsPanel from './components/SettingsPanel';
 import FreshnessBanner from './components/FreshnessBanner';
+import BrandLogo from './components/BrandLogo';
 import { AuthProvider, useAuth } from './services/auth';
 import { api, openStream, type ChargingLocation, type Vehicle } from './services/api';
 import { fetchDrivePath, fetchLatestTelemetry } from './services/dataService';
@@ -202,6 +203,9 @@ const Shell: React.FC = () => {
       case 'dashboard':
         return (
           <div className="p-4 space-y-4 max-w-lg mx-auto">
+            <div className="flex items-center justify-between">
+              <BrandLogo size="sm" />
+            </div>
             <FreshnessBanner freshness={telemetry?.freshness} streamState={streamState} />
 
             {vehiclesError && (

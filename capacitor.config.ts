@@ -3,7 +3,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 /**
  * OVMS Mate Android shell (Capacitor 8).
  *
- * Deliberate architecture decision (see docs/FULL_PLATFORM_APP_PLAN.md v2):
+ * Deliberate architecture decision (see docs/SHELLS_ANDROID_HARMONY.md):
  * The WebView's document origin is the production site https://ovmsmate.com,
  * NOT a local capacitor:// origin. This keeps the existing same-origin
  * __Host-ovmsmate_session cookie, relative /api/* calls, CSRF header and

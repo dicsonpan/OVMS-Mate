@@ -19,8 +19,14 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       const mainWindow: window.Window = windowStage.getMainWindowSync();
-      mainWindow.setWindowLayoutFullScreen(false);
       try {
+        // Keep non-immersive layout so ArkUI insets content away from the status
+        // bar and gesture bar. navigationBarColor only applies to three-button
+        // navigation; the gesture bar area is transparent and reveals the window
+        // background, whose default is light (#FFF0F0F0) in light mode. Setting
+        // the window background explicitly removes the white strip.
+        mainWindow.setWindowLayoutFullScreen(false);
+        mainWindow.setWindowBackgroundColor('#0F172A');
         mainWindow.setWindowSystemBarProperties({
           statusBarColor: '#0F172A',
           navigationBarColor: '#0F172A',
@@ -28,7 +34,7 @@ export default class EntryAbility extends UIAbility {
           navigationBarContentColor: '#F8FAFC'
         });
       } catch (err) {
-        hilog.warn(DOMAIN, TAG, 'setWindowSystemBarProperties failed: %{public}s', JSON.stringify(err));
+        hilog.warn(DOMAIN, TAG, 'window system bar setup failed: %{public}s', JSON.stringify(err));
       }
     });
   }

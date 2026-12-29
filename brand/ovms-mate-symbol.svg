@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" role="img" aria-label="OVMS Mate symbol">
+  <title>OVMS Mate symbol</title>
+  <defs>
+    <linearGradient id="om-ring" x1="18" y1="84" x2="86" y2="16" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2563EB"/>
+      <stop offset="0.55" stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#22D3EE"/>
+    </linearGradient>
+    <linearGradient id="om-pulse" x1="24" y1="66" x2="76" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#60A5FA"/>
+      <stop offset="1" stop-color="#67E8F9"/>
+    </linearGradient>
+    <radialGradient id="om-halo">
+      <stop offset="0" stop-color="#38BDF8" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="78.55" cy="28.09" r="13" fill="url(#om-halo)"/>
+  <path d="M 85.45 43.75 A 36 36 0 1 1 65.21 17.36" fill="none" stroke="url(#om-ring)" stroke-width="8" stroke-linecap="round"/>
+  <path d="M 26 55 H 34 L 42 30 L 50 68 L 58 30 L 66 55 H 74" fill="none" stroke="url(#om-pulse)" stroke-width="7.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 78.55 21.1 Q 80 26.6 85.55 28.09 Q 80 29.6 78.55 35.1 Q 77.1 29.6 71.55 28.09 Q 77.1 26.6 78.55 21.1 Z" fill="#A5F3FC"/>
+</svg>

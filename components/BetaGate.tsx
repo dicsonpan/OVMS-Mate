@@ -16,6 +16,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, type BetaApplication } from '../services/api';
 import { useAuth } from '../services/auth';
+import BrandLogo from './BrandLogo';
 
 const inputClass =
   'w-full bg-slate-900 border border-slate-700 rounded-lg p-3 text-white placeholder-slate-600 focus:ring-2 focus:ring-blue-500 outline-none transition-all';
@@ -78,7 +79,10 @@ const BetaGate: React.FC = () => {
       <div className="max-w-lg mx-auto space-y-6 py-8">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-black">OVMS Mate 内测</h1>
+            <h1 className="flex items-center gap-2">
+              <BrandLogo size="sm" />
+              <span className="text-sm text-slate-400 font-medium">内测</span>
+            </h1>
             <p className="text-sm text-slate-400 mt-1">{user?.email}</p>
           </div>
           <button

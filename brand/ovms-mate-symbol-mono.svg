@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" role="img" aria-label="OVMS Mate monochrome symbol">
+  <title>OVMS Mate monochrome symbol</title>
+  <path d="M 85.45 43.75 A 36 36 0 1 1 65.21 17.36" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"/>
+  <path d="M 26 55 H 34 L 42 30 L 50 68 L 58 30 L 66 55 H 74" fill="none" stroke="currentColor" stroke-width="7.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 78.55 21.1 Q 80 26.6 85.55 28.09 Q 80 29.6 78.55 35.1 Q 77.1 29.6 71.55 28.09 Q 77.1 26.6 78.55 21.1 Z" fill="currentColor"/>
+</svg>

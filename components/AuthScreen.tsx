@@ -10,6 +10,7 @@
 import React, { useState } from 'react';
 import { api, ApiError } from '../services/api';
 import { useAuth } from '../services/auth';
+import BrandLogo from './BrandLogo';
 
 type Mode = 'login' | 'register' | 'reset' | 'reset-confirm';
 
@@ -64,7 +65,7 @@ const AuthScreen: React.FC = () => {
     <div className="min-h-screen bg-slate-900 text-slate-100 flex items-center justify-center p-4">
       <div className="w-full max-w-md space-y-6">
         <div className="text-center">
-          <h1 className="text-3xl font-black tracking-tight">OVMS Mate</h1>
+          <h1 className="flex justify-center"><BrandLogo size="lg" /></h1>
           <p className="text-sm text-slate-400 mt-1">BMW i3 遥测与行程分析</p>
         </div>
 

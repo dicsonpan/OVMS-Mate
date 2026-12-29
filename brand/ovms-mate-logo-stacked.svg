@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 260" width="640" height="520" role="img" aria-label="OVMS Mate stacked logo">
+  <title>OVMS Mate — stacked lockup</title>
+  <defs>
+    <linearGradient id="om-bg" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0B1324"/>
+      <stop offset="1" stop-color="#16263F"/>
+    </linearGradient>
+    <radialGradient id="om-glow" cx="50%" cy="46%" r="55%">
+      <stop offset="0" stop-color="#2563EB" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#2563EB" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="om-ring" x1="18" y1="84" x2="86" y2="16" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2563EB"/>
+      <stop offset="0.55" stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#22D3EE"/>
+    </linearGradient>
+    <linearGradient id="om-pulse" x1="24" y1="66" x2="76" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#60A5FA"/>
+      <stop offset="1" stop-color="#67E8F9"/>
+    </linearGradient>
+    <radialGradient id="om-halo">
+      <stop offset="0" stop-color="#38BDF8" stop-opacity="0.46"/>
+      <stop offset="1" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="om-word" x1="100" y1="150" x2="220" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#60A5FA"/>
+      <stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(110 10) scale(1)">
+    <rect width="100" height="100" rx="22" fill="url(#om-bg)"/>
+    <rect width="100" height="100" rx="22" fill="url(#om-glow)"/>
+    <rect x="0.6" y="0.6" width="98.8" height="98.8" rx="21.4" fill="none" stroke="#93C5FD" stroke-opacity="0.16" stroke-width="1.2"/>
+    <g transform="translate(10 10) scale(0.8)">
+      <circle cx="78.55" cy="28.09" r="13" fill="url(#om-halo)"/>
+      <path d="M 85.45 43.75 A 36 36 0 1 1 65.21 17.36" fill="none" stroke="url(#om-ring)" stroke-width="8" stroke-linecap="round"/>
+      <path d="M 26 55 H 34 L 42 30 L 50 68 L 58 30 L 66 55 H 74" fill="none" stroke="url(#om-pulse)" stroke-width="7.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 78.55 21.1 Q 80 26.6 85.55 28.09 Q 80 29.6 78.55 35.1 Q 77.1 29.6 71.55 28.09 Q 77.1 26.6 78.55 21.1 Z" fill="#A5F3FC"/>
+    </g>
+  </g>
+  <text x="160" y="180" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="44" letter-spacing="-1.4">
+    <tspan font-weight="800" fill="#F1F5F9">OVMS</tspan><tspan dx="11" font-weight="500" fill="url(#om-word)">Mate</tspan>
+  </text>
+  <text x="160" y="215" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" letter-spacing="2.2" fill="#64748B">BMW i3 · 遥测与行程分析</text>
+</svg>

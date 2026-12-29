@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OVMS Mate · Brand Identity</title>
+<style>
+  :root{
+    --bg:#0B1324; --surface:#111D33; --surface-2:#16263F;
+    --line:rgba(148,163,184,.14); --text:#F1F5F9; --muted:#94A3B8;
+    --blue:#3B82F6; --blue-l:#60A5FA; --cyan:#22D3EE; --cyan-l:#A5F3FC;
+    --font:-apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang SC","Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);-webkit-font-smoothing:antialiased;line-height:1.6}
+  .wrap{max-width:1120px;margin:0 auto;padding:0 32px}
+  .grid-bg{background-image:linear-gradient(rgba(96,165,250,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(96,165,250,.05) 1px,transparent 1px);background-size:40px 40px}
+
+  /* HERO */
+  .hero{position:relative;overflow:hidden;padding:96px 0 88px;border-bottom:1px solid var(--line)}
+  .hero::before{content:"";position:absolute;inset:-30% 10% auto;height:640px;background:radial-gradient(ellipse at 50% 40%,rgba(37,99,235,.28),transparent 68%);pointer-events:none}
+  .hero-inner{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center}
+  .eyebrow{font-size:11px;font-weight:700;letter-spacing:.28em;text-transform:uppercase;color:var(--cyan-l);opacity:.85;margin-bottom:34px}
+  .hero-icon{width:132px;height:132px;filter:drop-shadow(0 24px 48px rgba(37,99,235,.4))}
+  .hero-title{margin:34px 0 0;font-size:clamp(40px,6vw,68px);font-weight:800;letter-spacing:-.04em;line-height:1.05}
+  .hero-title .mate{font-weight:500;background:linear-gradient(100deg,#60A5FA,#38BDF8);-webkit-background-clip:text;background-clip:text;color:transparent;margin-left:.22em}
+  .hero-sub{margin:18px 0 0;color:var(--muted);font-size:16px;letter-spacing:.02em}
+  .hero-desc{max-width:600px;margin:30px auto 0;color:#CBD5E1;font-size:15px}
+  .hero-pills{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:34px}
+  .pill{font-size:12px;color:#CBD5E1;border:1px solid var(--line);background:rgba(255,255,255,.03);padding:7px 14px;border-radius:999px}
+
+  /* SECTIONS */
+  section{padding:76px 0;border-bottom:1px solid var(--line)}
+  .sec-head{display:flex;align-items:baseline;gap:14px;margin-bottom:36px}
+  .sec-num{font-size:12px;font-weight:700;letter-spacing:.2em;color:var(--cyan)}
+  .sec-head h2{margin:0;font-size:26px;font-weight:700;letter-spacing:-.02em}
+  .sec-head .note{margin-left:auto;font-size:13px;color:var(--muted)}
+
+  /* ANATOMY */
+  .anatomy{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:24px;transition:border-color .2s,transform .2s}
+  .card:hover{border-color:rgba(96,165,250,.4);transform:translateY(-2px)}
+  .card-visual{height:124px;display:flex;align-items:center;justify-content:center;margin-bottom:18px;border-radius:12px;background:radial-gradient(circle at 50% 50%,rgba(37,99,235,.14),transparent 70%)}
+  .card h3{margin:0 0 8px;font-size:16px;font-weight:700}
+  .card p{margin:0;font-size:13px;color:var(--muted);line-height:1.7}
+  .card .tag{display:inline-block;margin-top:12px;font-size:11px;color:var(--blue-l);font-weight:600;letter-spacing:.04em}
+
+  /* VARIANTS */
+  .variant-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
+  .stage{height:230px;border-radius:18px;border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;position:relative;overflow:hidden}
+  .stage.dark{background:#0F172A}
+  .stage.light{background:#F8FAFC;border-color:rgba(15,23,42,.1)}
+  .stage.subtle{background:linear-gradient(145deg,#0B1324,#16263F)}
+  .stage img{max-width:85%;max-height:150px;object-fit:contain}
+  .stage .label{position:absolute;left:18px;top:14px;font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  .stage.light .label{color:#64748B}
+  .stage .file{position:absolute;right:18px;bottom:12px;font-size:11px;color:#64748B;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .stage.light .file{color:#94A3B8}
+
+  /* FRESHNESS */
+  .fresh-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  .fresh{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:26px;text-align:center}
+  .fresh .mode{margin-top:18px;font-size:15px;font-weight:700}
+  .fresh .desc{margin-top:6px;font-size:12px;color:var(--muted)}
+  .fresh .badge{display:inline-block;margin-top:14px;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600}
+  .badge.live{background:rgba(34,211,238,.12);color:#67E8F9}
+  .badge.stale{background:rgba(245,158,11,.12);color:#FCD34D}
+  .badge.none{background:rgba(148,163,184,.12);color:#CBD5E1}
+
+  /* PALETTE */
+  .palette{display:grid;grid-template-columns:repeat(6,1fr);gap:14px}
+  .swatch{border-radius:16px;overflow:hidden;border:1px solid var(--line);background:var(--surface)}
+  .swatch .color{height:92px}
+  .swatch .meta{padding:12px 14px}
+  .swatch .name{font-size:13px;font-weight:700}
+  .swatch .hex{font-size:11px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-top:3px}
+  .type-row{margin-top:26px;display:flex;align-items:flex-end;gap:36px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:28px 32px}
+  .type-sample{font-size:46px;font-weight:800;letter-spacing:-.04em;line-height:1}
+  .type-sample span{font-weight:500;color:var(--blue-l);margin-left:.2em}
+  .type-meta{font-size:13px;color:var(--muted)}
+
+  /* MOCKUPS */
+  .mockups{display:grid;grid-template-columns:1.15fr .85fr;gap:18px}
+  .mock{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:26px}
+  .mock h3{margin:0 0 20px;font-size:14px;color:var(--muted);font-weight:600}
+  .browser{border-radius:12px;overflow:hidden;border:1px solid rgba(148,163,184,.2);background:#0F172A}
+  .browser-bar{height:38px;background:#1E293B;display:flex;align-items:center;gap:8px;padding:0 14px}
+  .dot{width:9px;height:9px;border-radius:50%;background:#475569}
+  .tab{margin-left:12px;display:flex;align-items:center;gap:7px;background:#0F172A;border-radius:7px 7px 0 0;padding:7px 12px;font-size:11px;color:#E2E8F0;max-width:230px}
+  .tab img{width:14px;height:14px}
+  .dash-head{display:flex;align-items:center;gap:12px;padding:18px 22px;border-bottom:1px solid rgba(148,163,184,.12)}
+  .dash-head img{width:32px;height:32px}
+  .dash-head .t{font-size:16px;font-weight:800;letter-spacing:-.02em}
+  .dash-head .t span{color:var(--blue-l);font-weight:500;margin-left:5px}
+  .dash-body{display:grid;grid-template-columns:1.2fr 1fr;gap:12px;padding:18px 22px 24px}
+  .mini-card{background:#1E293B;border:1px solid rgba(148,163,184,.1);border-radius:10px;padding:14px}
+  .mini-label{font-size:10px;color:#94A3B8;letter-spacing:.08em;text-transform:uppercase}
+  .mini-val{font-size:22px;font-weight:700;margin-top:6px}
+  .mini-val small{font-size:11px;color:#64748B;font-weight:500;margin-left:4px}
+  .bars{display:flex;align-items:flex-end;gap:5px;height:56px;margin-top:10px}
+  .bars i{flex:1;border-radius:3px 3px 0 0;background:linear-gradient(#38BDF8,#2563EB);opacity:.85}
+  .phone-row{display:flex;align-items:center;gap:24px;justify-content:center;min-height:190px}
+  .phone{width:150px;height:250px;border-radius:26px;border:6px solid #334155;background:#0F172A;padding:16px 10px;box-shadow:0 20px 40px rgba(0,0,0,.35)}
+  .phone .status{font-size:9px;color:#94A3B8;text-align:center;margin-bottom:26px}
+  .phone .apps{display:grid;grid-template-columns:repeat(3,1fr);gap:12px 8px}
+  .phone .app{display:flex;flex-direction:column;align-items:center;gap:5px}
+  .phone .app img{width:38px;height:38px;border-radius:9px}
+  .phone .app span{font-size:8px;color:#CBD5E1}
+  .phone .ghost{width:38px;height:38px;border-radius:9px;background:#1E293B}
+  .phone-note{font-size:13px;color:var(--muted);max-width:220px}
+
+  /* FILES */
+  .files{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .file-item{display:flex;align-items:center;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;text-decoration:none;color:var(--text);transition:border-color .2s}
+  .file-item:hover{border-color:var(--blue)}
+  .file-item .ext{width:34px;height:34px;border-radius:8px;background:rgba(59,130,246,.14);color:var(--cyan-l);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;letter-spacing:.04em;flex:none}
+  .file-item .fn{font-size:12px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
+  .file-item .fd{font-size:11px;color:var(--muted);margin-top:2px}
+  footer{padding:36px 0 56px;color:#64748B;font-size:12px;text-align:center}
+
+  @media(max-width:900px){
+    .anatomy,.palette{grid-template-columns:repeat(2,1fr)}
+    .variant-grid,.mockups{grid-template-columns:1fr}
+    .fresh-grid,.files{grid-template-columns:1fr}
+    .sec-head .note{display:none}
+  }
+</style>
+</head>
+<body>
+
+<header class="hero grid-bg">
+  <div class="wrap hero-inner">
+    <div class="eyebrow">Brand Identity · OVMS Mate</div>
+    <img class="hero-icon" src="ovms-mate-icon.svg" alt="OVMS Mate icon">
+    <h1 class="hero-title">OVMS<span class="mate">Mate</span></h1>
+    <p class="hero-sub">BMW i3 遥测与行程分析 · A watchful companion for your electric car</p>
+    <p class="hero-desc">为 OVMS 而生，为 i3 而调。它读取车辆断续发来的心跳，把行驶、充电、路线与电费整理成清晰的故事 —— 并在车辆沉睡、数据不再更新时，诚实地告诉你「这是最后已知」。</p>
+    <div class="hero-pills">
+      <span class="pill">Open Vehicle Monitoring System</span>
+      <span class="pill">MQTT V3 · 实时脉冲</span>
+      <span class="pill">Freshness · 诚实的数据新鲜度</span>
+      <span class="pill">BMW i3 Electric Blue</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section>
+  <div class="sec-head"><span class="sec-num">01 / CONCEPT</span><h2>一处开口，三层含义</h2><span class="note">从旧版心电脉冲 favicon 演进化而来</span></div>
+  <div class="anatomy">
+    <div class="card">
+      <div class="card-visual">
+        <svg width="96" height="96" viewBox="0 0 100 100"><path d="M 85.45 43.75 A 36 36 0 1 1 65.21 17.36" fill="none" stroke="url(#a1)" stroke-width="8" stroke-linecap="round"/><defs><linearGradient id="a1" x1="18" y1="84" x2="86" y2="16" gradientUnits="userSpaceOnUse"><stop stop-color="#2563EB"/><stop offset="1" stop-color="#22D3EE"/></linearGradient></defs></svg>
+      </div>
+      <h3>开口的圆环 · O</h3>
+      <p>是 OVMS 的 O，也是仪表盘、充电环与时间窗。刻意留出的缺口，呼应 i3 上锁后 OBD-II 休眠、数据变为「最后已知」的真实节奏 —— 不伪装成永远在线。</p>
+      <span class="tag">OVMS · 新鲜度窗口</span>
+    </div>
+    <div class="card">
+      <div class="card-visual">
+        <svg width="96" height="96" viewBox="0 0 100 100"><path d="M 26 55 H 34 L 42 30 L 50 68 L 58 30 L 66 55 H 74" fill="none" stroke="url(#a2)" stroke-width="7.6" stroke-linecap="round" stroke-linejoin="round"/><defs><linearGradient id="a2" x1="24" y1="66" x2="76" y2="30" gradientUnits="userSpaceOnUse"><stop stop-color="#60A5FA"/><stop offset="1" stop-color="#67E8F9"/></linearGradient></defs></svg>
+      </div>
+      <h3>心跳脉冲 · M</h3>
+      <p>一条连续折线同时是 Mate 的 M、电脉冲、遥测波形与充放电曲线。中央下探的波谷让它像一次真实的心跳，而不只是一个字母。</p>
+      <span class="tag">Mate · 遥测心跳 · 电能</span>
+    </div>
+    <div class="card">
+      <div class="card-visual">
+        <svg width="96" height="96" viewBox="0 0 100 100"><circle cx="50" cy="50" r="20" fill="#38BDF8" opacity=".14"/><path d="M 50 28 Q 52.5 47.5 72 50 Q 52.5 52.5 50 72 Q 47.5 52.5 28 50 Q 47.5 47.5 50 28 Z" fill="#A5F3FC"/></svg>
+      </div>
+      <h3>缺口处的星芒 · 在线信标</h3>
+      <p>停在圆环开口中的一点光：既是车辆的一次 MQTT 推送、一次 GNSS 定位锁定，也是「Mate」始终在旁守候的那一眼。</p>
+      <span class="tag">Live · GNSS Fix · 陪伴</span>
+    </div>
+    <div class="card">
+      <div class="card-visual">
+        <svg width="128" height="96" viewBox="0 0 128 96"><defs><linearGradient id="gradbar" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#2563EB"/><stop offset=".55" stop-color="#3B82F6"/><stop offset="1" stop-color="#22D3EE"/></linearGradient></defs><rect x="8" y="36" width="112" height="24" rx="12" fill="url(#gradbar)"/><path d="M 16 48 H 30 L 39 30 L 48 63 L 57 30 L 66 48 H 112" fill="none" stroke="#E0F2FE" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity=".9"/></svg>
+      </div>
+      <h3>电光蓝渐变</h3>
+      <p>取自 BMW i 系列标志性的电光蓝，并与项目深色界面（<code>#0F172A</code> / <code>#3B82F6</code>）完全同频。深蓝起笔、青蓝收束，像电流从车端流向云端。</p>
+      <span class="tag">Electric Blue → Cyan</span>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="sec-num">02 / VARIANTS</span><h2>标志组合</h2><span class="note">图标 / 独立符号 / 单色 / 横版 / 竖版</span></div>
+  <div class="variant-grid">
+    <div class="stage subtle"><span class="label">App Icon · 应用与桌面图标</span><img src="ovms-mate-icon.svg" alt="icon"><span class="file">ovms-mate-icon.svg</span></div>
+    <div class="stage dark"><span class="label">Symbol · 透明底图形</span><img src="ovms-mate-symbol.svg" alt="symbol"><span class="file">ovms-mate-symbol.svg</span></div>
+    <div class="stage light"><span class="label">Monochrome · 单色 / 印刷</span><img src="ovms-mate-symbol-mono.svg" alt="mono" style="filter:brightness(.25)"><span class="file">ovms-mate-symbol-mono.svg</span></div>
+    <div class="stage dark"><span class="label">Horizontal · 深色界面</span><img src="ovms-mate-logo-dark.svg" alt="dark lockup"><span class="file">ovms-mate-logo-dark.svg</span></div>
+    <div class="stage light"><span class="label">Horizontal · 浅色界面</span><img src="ovms-mate-logo-light.svg" alt="light lockup"><span class="file">ovms-mate-logo-light.svg</span></div>
+    <div class="stage dark"><span class="label">Stacked · 启动页 / 封面</span><img src="ovms-mate-logo-stacked.svg" alt="stacked lockup"><span class="file">ovms-mate-logo-stacked.svg</span></div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="sec-num">03 / LIVING MARK</span><h2>会「呼吸」的动态标志</h2><span class="note">把项目最独特的新鲜度机制写进品牌里</span></div>
+  <p style="color:var(--muted);font-size:14px;margin:-12px 0 28px;max-width:760px">i3 上锁后 OBD-II 休眠，数据仍可见但已停止更新。标志的星芒与圆环可以跟随 <code>pollermode</code> 改变状态，让「在线 / 最后已知 / 无定位」一眼可辨 —— 这是只属于 OVMS Mate 的视觉语言。</p>
+  <div class="fresh-grid">
+    <div class="fresh">
+      <svg width="86" height="86" viewBox="0 0 100 100"><circle cx="78.55" cy="28.09" r="13" fill="#38BDF8" opacity=".22"/><path d="M 85.45 43.75 A 36 36 0 1 1 65.21 17.36" fill="none" stroke="url(#f1)" stroke-width="8" stroke-linecap="round"/><path d="M 26 55 H 34 L 42 30 L 50 68 L 58 30 L 66 55 H 74" fill="none" stroke="url(#f1)" stroke-width="7.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M 78.55 21.1 Q 80 26.6 85.55 28.09 Q 80 29.6 78.55 35.1 Q 77.1 29.6 71.55 28.09 Q 77.1 26.6 78.55 21.1 Z" fill="#A5F3FC"/><defs><linearGradient id="f1" x1="18" y1="84" x2="86" y2="16" gradientUnits="userSpaceOnUse"><stop stop-color="#2563EB"/><stop offset="1" stop-color="#22D3EE"/></linearGradient></defs></svg>
+      <div class="mode">Live · 在线</div><div class="desc">pollermode 1 / 2 / 3 · 星芒明亮</div><span class="badge live">实时遥测</span>
+    </div>
+    <div class="fresh">
+      <svg width="86" height="86" viewBox="0 0 100 100"><path d="M 85.45 43.75 A 36 36 0 1 1 65.21 17.36" fill="none" stroke="#475569" stroke-width="8" stroke-linecap="round"/><path d="M 26 55 H 34 L 42 30 L 50 68 L 58 30 L 66 55 H 74" fill="none" stroke="#64748B" stroke-width="7.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="78.55" cy="28.09" r="5.5" fill="none" stroke="#FBBF24" stroke-width="3"/></svg>
+      <div class="mode">Last known · 最后已知</div><div class="desc">pollermode 0 · 圆环转暗、星芒留空</div><span class="badge stale">数据已过期</span>
+    </div>
+    <div class="fresh">
+      <svg width="86" height="86" viewBox="0 0 100 100"><path d="M 85.45 43.75 A 36 36 0 1 1 65.21 17.36" fill="none" stroke="#334155" stroke-width="8" stroke-linecap="round" stroke-dasharray="0 0"/><path d="M 26 55 H 34 L 42 30 L 50 68 L 58 30 L 66 55 H 74" fill="none" stroke="#475569" stroke-width="7.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="78.55" cy="28.09" r="4" fill="#475569"/></svg>
+      <div class="mode">No fix · 无定位</div><div class="desc">gpsFix false · 不绘制地图坐标</div><span class="badge none">最后已知位置</span>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="sec-num">04 / SYSTEM</span><h2>色彩与字体</h2><span class="note">直接沿用项目现有 Tailwind 色阶</span></div>
+  <div class="palette">
+    <div class="swatch"><div class="color" style="background:#0B1324"></div><div class="meta"><div class="name">Midnight</div><div class="hex">#0B1324</div></div></div>
+    <div class="swatch"><div class="color" style="background:#0F172A"></div><div class="meta"><div class="name">Slate 900</div><div class="hex">#0F172A</div></div></div>
+    <div class="swatch"><div class="color" style="background:#2563EB"></div><div class="meta"><div class="name">Electric Deep</div><div class="hex">#2563EB</div></div></div>
+    <div class="swatch"><div class="color" style="background:#3B82F6"></div><div class="meta"><div class="name">OVMS Blue</div><div class="hex">#3B82F6</div></div></div>
+    <div class="swatch"><div class="color" style="background:#60A5FA"></div><div class="meta"><div class="name">Pulse Blue</div><div class="hex">#60A5FA</div></div></div>
+    <div class="swatch"><div class="color" style="background:#22D3EE"></div><div class="meta"><div class="name">Live Cyan</div><div class="hex">#22D3EE</div></div></div>
+  </div>
+  <div class="type-row">
+    <div class="type-sample">OVMS<span>Mate</span></div>
+    <div class="type-meta">系统无衬线字体栈<br><b>OVMS</b> 800 · <b>Mate</b> 500 · 紧字距 −0.03em<br>与现有 React 界面保持一致，零额外字体加载</div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="sec-num">05 / IN CONTEXT</span><h2>落地效果</h2><span class="note">浏览器标签 · 控制台顶栏 · 手机桌面</span></div>
+  <div class="mockups">
+    <div class="mock">
+      <h3>浏览器标签与控制台顶栏</h3>
+      <div class="browser">
+        <div class="browser-bar">
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <div class="tab"><img src="ovms-mate-icon.svg" alt="">OVMS Mate</div>
+        </div>
+        <div class="dash-head">
+          <img src="ovms-mate-icon.svg" alt="">
+          <div class="t">OVMS<span>Mate</span></div>
+        </div>
+        <div class="dash-body">
+          <div class="mini-card"><div class="mini-label">Battery · 最后已知</div><div class="mini-val">78%<small>SoC</small></div><div class="bars"><i style="height:38%"></i><i style="height:50%"></i><i style="height:44%"></i><i style="height:70%"></i><i style="height:62%"></i><i style="height:84%"></i><i style="height:72%"></i><i style="height:95%"></i><i style="height:80%"></i><i style="height:66%"></i></div></div>
+          <div class="mini-card"><div class="mini-label">This week</div><div class="mini-val">142.6<small>km</small></div><div style="font-size:11px;color:#94A3B8;margin-top:10px">3 次行程 · 2 次充电<br>¥ 28.40 分时电价</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="mock">
+      <h3>手机桌面与 PWA 图标</h3>
+      <div class="phone-row">
+        <div class="phone">
+          <div class="status">9:41 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; ▮▮▮</div>
+          <div class="apps">
+            <div class="app"><img src="ovms-mate-icon.svg" alt=""><span>OVMS Mate</span></div>
+            <div class="app"><div class="ghost"></div><span></span></div>
+            <div class="app"><div class="ghost"></div><span></span></div>
+            <div class="app"><div class="ghost"></div><span></span></div>
+            <div class="app"><div class="ghost"></div><span></span></div>
+            <div class="app"><div class="ghost"></div><span></span></div>
+          </div>
+        </div>
+        <div class="phone-note">圆角深蓝底 + 电光脉冲，在浅色与深色壁纸上都有清晰轮廓；小至 16px favicon 仍能读出「环 + M」。</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section style="border-bottom:none">
+  <div class="sec-head"><span class="sec-num">06 / ASSETS</span><h2>交付文件</h2><span class="note">点击文件名可单独打开</span></div>
+  <div class="files">
+    <a class="file-item" href="ovms-mate-icon.svg"><span class="ext">SVG</span><span><div class="fn">ovms-mate-icon.svg</div><div class="fd">应用图标 / favicon 替代</div></span></a>
+    <a class="file-item" href="ovms-mate-symbol.svg"><span class="ext">SVG</span><span><div class="fn">ovms-mate-symbol.svg</div><div class="fd">透明底独立图形</div></span></a>
+    <a class="file-item" href="ovms-mate-symbol-mono.svg"><span class="ext">SVG</span><span><div class="fn">ovms-mate-symbol-mono.svg</div><div class="fd">单色 / currentColor</div></span></a>
+    <a class="file-item" href="ovms-mate-logo-dark.svg"><span class="ext">SVG</span><span><div class="fn">ovms-mate-logo-dark.svg</div><div class="fd">深色背景横版</div></span></a>
+    <a class="file-item" href="ovms-mate-logo-light.svg"><span class="ext">SVG</span><span><div class="fn">ovms-mate-logo-light.svg</div><div class="fd">浅色背景横版</div></span></a>
+    <a class="file-item" href="ovms-mate-logo-stacked.svg"><span class="ext">SVG</span><span><div class="fn">ovms-mate-logo-stacked.svg</div><div class="fd">竖版 + 中文副标</div></span></a>
+    <a class="file-item" href="ovms-mate-favicon.svg"><span class="ext">SVG</span><span><div class="fn">ovms-mate-favicon.svg</div><div class="fd">16px 优化版，可直接替换</div></span></a>
+    <a class="file-item" href="png/icon-1024.png"><span class="ext">PNG</span><span><div class="fn">png/icon-1024.png</div><div class="fd">PWA / Android / 启动图</div></span></a>
+    <a class="file-item" href="png/icon-512.png"><span class="ext">PNG</span><span><div class="fn">png/icon-512.png</div><div class="fd">PWA 标准尺寸</div></span></a>
+    <a class="file-item" href="png/icon-192.png"><span class="ext">PNG</span><span><div class="fn">png/icon-192.png</div><div class="fd">PWA 标准尺寸</div></span></a>
+    <a class="file-item" href="png/favicon-32.png"><span class="ext">PNG</span><span><div class="fn">png/favicon-32.png</div><div class="fd">浏览器标签</div></span></a>
+    <a class="file-item" href="png/favicon-16.png"><span class="ext">PNG</span><span><div class="fn">png/favicon-16.png</div><div class="fd">浏览器标签小尺寸</div></span></a>
+  </div>
+</section>
+
+</main>
+<footer>OVMS Mate · Brand Identity Concept · 为 BMW i3 与 OVMS 而生<br><a href="car-comparison.html" style="color:#60A5FA;text-decoration:none">→ 查看「车 + 无线连接」手绘演进方案与并排对比</a></footer>
+</body>
+</html>
