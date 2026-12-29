@@ -1,0 +1,19 @@
+{
+  "modelVersion": "6.1.1",
+  "dependencies": {},
+  "execution": {
+    "analyze": false,
+    "daemon": false,
+    "incremental": true,
+    "parallel": true
+  },
+  "logging": {
+    "level": "info"
+  },
+  "debugging": {
+    "stacktrace": false
+  },
+  "nodeOptions": {
+    "maxOldSpaceSize": 8192
+  }
+}

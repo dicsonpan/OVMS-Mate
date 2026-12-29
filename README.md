@@ -2,16 +2,19 @@
 
 <div align="center">
 
-<img src="https://img.shields.io/badge/OVMS-Mate-blue?style=for-the-badge&logo=electric-vehicle&logoColor=white" alt="OVMS Mate Logo" />
+<img src="public/logo.svg" width="88" height="88" alt="OVMS Mate logo" />
 
 <br/>
 
 ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)
 ![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
 ![MQTT](https://img.shields.io/badge/MQTT-3C5280?style=for-the-badge&logo=eclipse-mosquitto&logoColor=white)
+![Capacitor](https://img.shields.io/badge/Capacitor_8-119EFF?style=for-the-badge&logo=capacitor&logoColor=white)
+![HarmonyOS](https://img.shields.io/badge/HarmonyOS_Stage-ArkWeb-000000?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)
 
-**A TeslaMate-inspired monitoring dashboard for [OVMS](https://www.openvehicles.com/), built for the BMW i3.**
+**A TeslaMate-inspired monitoring dashboard for [OVMS](https://www.openvehicles.com/), built for the BMW i3.**<br/>
+**One Cloudflare backend, four clients: Web, Android, HarmonyOS NEXT, and a native WeChat mini program.**
 
 </div>
 
@@ -21,62 +24,100 @@
 
 OVMS Mate reads the metrics an OVMS module publishes, works out when you were
 driving and when you were charging, and shows the result: live status, a map,
-a drive log with routes and efficiency, and a charging history with cost.
+a drive log with routes and efficiency, and a charging history with peak/valley
+tariff cost.
 
 It is tuned for the **BMW i3**, which has a peculiarity that shapes the whole
 design: the car stops answering on the OBD-II port a few seconds after it is
-locked, and the i3 module then stops polling entirely. Data therefore arrives in
-bursts, and a metric can be *defined but hours old*. Rather than hide that, the
-dashboard states it — see [Freshness](#freshness).
+locked, and the i3 module then stops polling. Between real observations the
+module keeps publishing its *last known* values roughly every couple of seconds.
+A metric is therefore often **defined but hours old**, and when the car is locked
+it may be around **half an hour** before the module can read anything genuinely new
+from the car. Two consequences follow everywhere in this codebase:
+
+1. **Honesty about freshness.** The UI states whether the car is live instead of
+   pretending old numbers are current (see [Freshness](#freshness)).
+2. **Write economy.** Idle telemetry is treated as a heartbeat, not new
+   information. Everything is sized to fit inside the **Cloudflare Workers Free**
+   plan (see [Write economy and Free-plan budgets](#write-economy-and-free-plan-budgets)).
+
+The browser interface (Chinese UI) is the full product; native shells and the
+mini program are read-only companions built on top of the same data.
+
+## Clients at a glance
+
+| Client | Where it lives | Auth | Transport | Status |
+|---|---|---|---|---|
+| **Web SPA** | `App.tsx`, `components/`, `services/` — served by the Worker from `dist/` | `__Host-ovmsmate_session` HttpOnly cookie | Relative `/api/*` (CSRF header `X-Requested-With: ovmsmate`) + `wss://…/stream` | Full feature set (live stream, map, drives, charges, tariffs, vehicle/credential admin, tokens, beta review) |
+| **Android shell** | `android/` (Capacitor 8.7.2, Java `MainActivity`), `capacitor.config.ts` | Same cookie as Web — WebView document origin **is** `https://ovmsmate.com` | Same as Web, zero backend changes | Builds in CI (debug APK artifact verified). Online shell only; release APK requires your own signing key |
+| **HarmonyOS NEXT shell** | `harmony/` (Stage model, ArkTS, ArkWeb `Web` component) | Same cookie as Web — ArkWeb loads `https://ovmsmate.com` | Same as Web, zero backend changes | Builds in Huawei Cloud DevSpace (`unsigned` HAP). Device install needs a Huawei debug/release certificate + profile |
+| **WeChat mini program** | `ovmsmate/` (native mini program, not web-view) | Bearer personal token `ovms_…` (`Authorization: Bearer`) stored in `wx.setStorageSync` | `wx.request` → `/api/v1/*` (HTTPS) | Four pages, read-only v1: live status, drive/charge list, summary metrics + simple bar curve. No trajectory map yet; not uploaded to WeChat review |
 
 ## Architecture
 
-The module speaks OVMS's native **V3 protocol** (MQTT). Everything else is
-Cloudflare.
+The module speaks OVMS's native **V3 protocol** (MQTT). Everything server-side runs on Cloudflare.
 
 ```mermaid
 graph LR
-    Car["OVMS module<br/>(in the car)"] -- "MQTT V3" --> Broker["mosquitto<br/>mqtt.ovmsmate.com"]
-    Broker -- "subscribe ovmsmate/#" --> Bridge["bridge<br/>(Node, next to broker)"]
-    Bridge -- "HTTPS + HMAC" --> Worker["Cloudflare Worker<br/>api.ovmsmate.com"]
-    Worker --> DO["Durable Object<br/>VehicleState (per car)"]
-    DO --> D1[("D1<br/>SQLite")]
-    DO --> R2[("R2<br/>raw archive")]
-    DO -- "WebSocket" --> SPA["React SPA<br/>(served by the same Worker)"]
+    Car["OVMS module<br/>(in the BMW i3)"] -- "MQTT V3 (plaintext 18884)" --> Broker["mosquitto<br/>mqtt.ovmsmate.com"]
+    Broker -- "subscribe ovmsmate/#" --> Bridge["bridge<br/>(Node, next to broker, systemd)"]
+    Bridge -- "HTTPS POST /api/ingest<br/>HMAC-SHA256" --> Worker["Cloudflare Worker<br/>ovmsmate.com / api.ovmsmate.com"]
+    Bridge -- "poll GET /api/bridge/jobs<br/>ack POST /api/bridge/jobs/ack" --> Worker
+    Worker --> VS["Durable Object<br/>VehicleState (1 per car)"]
+    Worker --> PH["Durable Object<br/>PasswordHasher (PBKDF2)"]
+    VS --> D1[("D1 SQLite<br/>relational data")]
+    VS --> R2[("R2<br/>raw NDJSON archive")]
+    VS -- "KV: tokens & rate limits" --> KV[("Cloudflare KV")]
+    Worker -- "static assets (dist/)" --> Web["Web SPA / Android / HarmonyOS WebView"]
+    Web -- "WebSocket /stream" --> VS
+    MP["WeChat mini program<br/>ovmsmate/"] -- "Bearer ovms_ token" --> Worker
 ```
 
 Why this shape:
 
 * **The module cannot do HTTPS well.** Measured on firmware 3.3.006: a plaintext
-  HTTP request takes ~500 ms, an HTTPS one 10–16 s every time, because the TLS
-  handshake dominates. High-frequency HTTPS push is not viable. MQTT is a
-  long-lived connection that pays the handshake once.
+  HTTP request takes ~500 ms, an HTTPS one 10–16 s because the TLS handshake
+  dominates. High-frequency HTTPS push from the module is not viable; MQTT keeps
+  one long-lived connection and pays the handshake once.
 * **The module has no crypto API.** Its JavaScript engine exposes no hashing or
-  encryption, and pure-JS AES is far too slow — so "plaintext HTTP with
-  application-layer encryption" is out.
-* **The drive/charge state machine must see every update in order.** A Durable
-  Object per vehicle gives single-threaded serialisation, co-located state, and
-  WebSocket fan-out to browsers in one place.
-* **The broker host never needs an inbound admin port.** The bridge polls
-  Cloudflare for tenant provisioning work over the same outbound HTTPS channel
-  it already uses for ingest.
+  encryption, and pure-JS AES is too slow — so "plaintext HTTP + app-layer crypto"
+  is out. Instead, per-tenant credentials are scoped to `ovmsmate/<tenant>/` on
+  the broker, and the bridge authenticates to the Worker with HMAC-SHA256.
+* **The drive/charge state machine must see every update in order.** A
+  `VehicleState` Durable Object per vehicle gives single-threaded serialisation,
+  co-located trip state, and WebSocket fan-out in one place.
+* **The broker host never needs an inbound admin port.** Tenant create/delete
+  jobs are queued in D1 (`mqtt_jobs`); the bridge polls them over its existing
+  outbound HTTPS channel, edits the mosquitto password file, reloads mosquitto,
+  and acknowledges.
 
 ### Repository layout
 
 | Path | What it is |
 |---|---|
-| `worker/` | The Cloudflare Worker: API, auth, ingest, trip detection, the `VehicleState` Durable Object |
-| `worker/status.ts` | Single source of truth for activity, lock/door/charging/freshness derivation |
-| `worker/api-v1.ts` | Read-only, token-authenticated agent API (`/api/v1/*`) |
-| `worker/tokens.ts` | Personal access tokens (SHA-256 at rest, revocable, stored in KV) |
-| `worker/cost.ts` | Peak/valley tariff cost, shared by ingest and read APIs |
-| `bridge/` | Node service that runs next to the broker: batches metrics to the Worker, applies provisioning jobs |
-| `services/` | Frontend data layer: typed API client, adapters, session context |
-| `components/` | React UI |
-| `migrations/` | D1 schema (`0001_init.sql`, `0002_beta_access.sql`, `0003_drop_ai_configs.sql`) |
-| `scripts/migrate-supabase.mjs` | One-off import of the legacy Supabase data |
-| `scripts/backfill-charge-costs.mjs` | Re-runnable backfill of `charges.cost` via the agent API |
-| `supabase_schema.sql` | The retired schema, kept only as a migration reference |
+| `worker/` | Cloudflare Worker entry, routes, scheduled retention (`index.ts`) |
+| `worker/vehicle-state.ts` | `VehicleState` Durable Object: state machine host, D1/R2 writes, write elision, WebSocket fan-out |
+| `worker/hasher.ts` | `PasswordHasher` Durable Object: PBKDF2-HMAC-SHA256 offloaded from the outer Worker's 10 ms CPU budget |
+| `worker/status.ts` | Single source of truth for activity, lock/door/charging/freshness derivation (`deriveStatus`, `deriveChargeSignals`) |
+| `worker/metrics.ts` | Raw OVMS strings → typed `Snapshot`; `IMMEDIATE_METRICS` list |
+| `worker/trips.ts` | Drive/charge state machine (`step`), session summaries, minute aggregates |
+| `worker/cost.ts` | Peak/valley tariff cost (`computeChargeCost`), shared by DO ingest and read APIs (`enrichChargeCosts`) |
+| `worker/api.ts` | Browser session-authenticated REST API (`/api/vehicles…`, `/api/locations…`) |
+| `worker/api-v1.ts` | Read-only Bearer-token agent API (`/api/v1/*`), also consumed by the mini program |
+| `worker/tokens.ts` | Personal access tokens (`ovms_…`), SHA-256 hashed in KV |
+| `worker/auth.ts`, `worker/beta.ts`, `worker/lib.ts` | Sessions, password reset/verification, rate limits (KV), closed-beta review |
+| `worker/ingest.ts` | Bridge ingest (`POST /api/ingest`) and provisioning job endpoints |
+| `bridge/` | Node bridge (`src/index.ts`); `build.mjs` bundles `dist/bridge.cjs` (CJS, zero runtime npm deps) |
+| `App.tsx`, `components/`, `services/` | React SPA (tabs: Home, Map, Drives, Charging, Cars, Settings, plus Review for admins) |
+| `public/`, `brand/` | Web icons, `manifest.webmanifest` (PWA-installable metadata), and the full logo kit (SVG/PNG sources, brand sheet HTML) |
+| `capacitor.config.ts`, `android/` | Capacitor 8 Android shell (`com.ovmsmate.app`) |
+| `harmony/` | HarmonyOS NEXT ArkTS Stage shell (`com.ovmsmate.app`) |
+| `ovmsmate/` | Native WeChat mini program |
+| `migrations/` | D1 migrations: `0001_init.sql`, `0002_beta_access.sql`, `0003_drop_ai_configs.sql` |
+| `scripts/` | `check-shell-origins.mjs` (`guard:shells`), `migrate-supabase.mjs`, `backfill-charge-costs.mjs` |
+| `docs/SHELLS_ANDROID_HARMONY.md` | Detailed shell rationale, cloud build walk-through and release blockers |
+| `.github/workflows/build-android.yml` | GitHub Actions cloud debug APK build (runs on pushes to `main` touching shell/SPA files, or manually) |
+| `wrangler.toml` | Worker bindings, vars, custom domains, cron |
 
 ## Freshness
 
@@ -90,70 +131,167 @@ what the module can currently see:
 | 2 | Ready to drive or driving |
 | 3 | Charging |
 
-When the mode is 0 the dashboard shows the last known values behind an explicit
-"数据已过期" banner and labels derived badges "最后已知", instead of presenting
-them as live.
+A snapshot is **live** (`isLive()` in `worker/metrics.ts`) when `pollerMode > 0`
+(falling back to `obdAlive`, then `carAwake || carOn` only when `pollermode` has
+never been published), and `s.v3.connected` is not `false`.
 
-One trap worth knowing about: `xi3.s.age` ("minutes since we last got data") is
-a **retained** metric. The module publishes `0Min` and then stops updating it,
-so a snapshot taken an hour after the car fell asleep still reports an age of
-zero. The API therefore reports the age as *unknown* whenever the car is not
-live, rather than repeating a number that has stopped advancing.
+When the car is asleep the dashboard shows the last known values behind an
+explicit banner and labels badges "最后已知". One trap worth knowing:
+`xi3.s.age` ("minutes since we last got data") is a **retained** metric — the
+module publishes `0Min` and stops updating it, so a snapshot taken an hour after
+the car fell asleep still reports an age of zero. `freshness()` therefore returns
+`ageSeconds: null` whenever the car is not live.
 
-## Vehicle status
+## Vehicle status and charging signals
 
-Lock, door and charging badges are **derived on the server** in
-`worker/status.ts`, then shipped on the WebSocket frame, `/api/vehicles/:id/latest`
-and `/api/v1/vehicles/:id/status`. The browser no longer guesses.
+Lock, door and charging badges are derived on the server in `worker/status.ts`
+and shipped on WebSocket frames, `/api/vehicles/:id/latest` and
+`/api/v1/vehicles/:id/status`. Clients display them; they do not re-derive them.
 
-The reason this matters: OVMS publishes only *changed* metrics and the i3 module
-does not clear the generic `v.c.charging` / `v.c.state` metrics. On the live car
-those stayed at `yes` / `charging` for six hours after the cable was unplugged,
-while `xi3.v.c.chargeplugstatus=Not connected`, `pilotsignal=0A`,
-`v.b.power=0kW` and `pollermode=1`. That stale flag opened a charge session
-which never closed. Charging now requires live data plus physical evidence:
-`xi3.s.pollermode == 3`, AC/DC phase power, negative `v.b.power`, pilot signal
-or DC contactor state. `v.c.charging` is ignored entirely.
+OVMS publishes only *changed* metrics and the i3 module does not clear the
+generic `v.c.charging` / `v.c.state` metrics — on the live car those stayed at
+`yes` / `charging` for six hours after unplugging. Charging therefore requires
+live data plus physical evidence: `xi3.s.pollermode == 3`, AC phase power, DC
+power / contactor state, or negative `v.b.power` with pilot signal.
+`v.c.charging` is not trusted.
 
-Locks and doors are tri-state (`true` / `false` / never published) and are
-labelled "最后已知" whenever the car is asleep. `v.d.*`, `v.e.locked` and the
-`xi3.v.c.*` family were added to `server.v3 metrics.immediately` so a change
-is pushed at once instead of waiting for the next scheduled update.
+Locks (`v.e.locked`) and doors (`v.d.*`) are tri-state (`true` / `false` / null)
+and labelled "最后已知" when the car is asleep.
+
+## Position
+
+Coordinates are reported only when the module says it has a GNSS fix
+(`v.p.gpslock`). After losing lock the module leaves its last coordinates in
+place and only publishes changed metrics, so without this gate stale coordinates
+would be rebroadcast forever. Measured on this car: `location status` reported
+`0.000000,0.000000 (without GPS lock)` while `v.p.latitude` still held a
+plausible Shanghai coordinate. The module also omits `v.p.gpslock` entirely when
+it sees no satellites, so an absent `gpslock` is treated as "no fix" (`lat`/`lng`
+return `null` and `freshness.gpsFix` is `false`).
 
 ## Charging cost and peak/valley tariffs
 
-`computeCost()` in the `VehicleState` Durable Object now:
+`worker/cost.ts` (`computeChargeCost`) is shared by the DO (when a charge closes)
+and by read APIs (`enrichChargeCosts`, for rows whose `cost` is still NULL):
 
-* matches a charging location by geofence, then by `v.p.location` name, then
-  by the only configured location (previously geofence only, so with NULL
-  coordinates on every location the cost column stayed empty);
-* converts session timestamps to **vehicle-local** time via
-  `Intl.DateTimeFormat` before looking up tariff segments (previously
-  `getUTCHours()`, eight hours off in Asia/Shanghai);
-* weights the energy split by the recorded `charge_points` power curve, grid
-  side preferred, scaled to the session's integrated total (previously energy
-  was spread uniformly over wall-clock time).
+* **Location matching precedence:** geofence (lat/lng within `radius_m`) →
+  `v.p.location` name match → the only configured location. A location with no
+  tariff segments and zero flat rate falls back to a configured peak/valley one.
+* **Vehicle-local time:** segments are entered in local time; matching converts
+  timestamps with `Intl.DateTimeFormat` in `vehicles.timezone` (default
+  `Asia/Shanghai`). The formatter is memoized per timezone (capped cache) —
+  constructing one per slice used to blow the outer Worker's 10 ms CPU budget
+  when a page of 50 un-priced charges was read.
+* **Energy weighting:** energy is weighted by the recorded `charge_points` curve
+  (grid side preferred), scaled to the session's integrated kWh total, then
+  grouped per rate into `cost_breakdown`. Sessions without a matched segment list
+  fall back to `flat_rate`.
 
-The per-rate split is recomputed for display from the charge's power curve and
-shown on each session card. The browser's cost calculator only exists as a
-fallback for legacy rows that have no server-computed cost. When the D1 write
-quota is available, `scripts/backfill-charge-costs.mjs` persists the same
-numbers into `charges.cost` (it calls `/api/v1/charges` rather than
-reimplementing the tariff logic, so it cannot drift from ingest).
+`scripts/backfill-charge-costs.mjs` persists computed costs through the agent
+API so it uses exactly the same rules as ingest. A fallback default rate and
+currency in the browser are kept in `localStorage` (device-local) for display only.
 
-**D1 outages do not lose trip finalisation.** The Durable Object persists the
-state-machine verdict before attempting D1, keeps the most recent 20
-drive/charge events in a retry queue, and flushes them on the next batch, on a
-duplicate/retried batch, and on the alarm. Previously a failed write threw out
-of ingest, the retry was acknowledged as a duplicate, and a finished charge
-left an orphan `complete=0` row forever.
+## Write economy and Free-plan budgets
 
-## Agent API
+This section exists because getting it wrong **took production ingest down**.
+There are two separate Cloudflare quotas, and both are shared across the whole
+account and reset daily at **00:00 UTC**:
 
-Settings → **API Token（智能体接入）** mints a personal token `ovms_<random>`;
-only its SHA-256 is stored (in KV, so auth keeps working when the D1 Free
-write quota is exhausted) and it is shown once. Use it with the WorkBuddy
-`ovmsmate` skill (or curl / a notebook):
+| Resource | Workers Free daily limit | What eats it here |
+|---|---|---|
+| **D1 rows written** | **100,000 / day** | `telemetry_samples`, `telemetry_latest`, `telemetry_1m`, `drive_points`, `charge_points`, `vehicles`, session / credential `last_seen_at` |
+| **Durable Object SQLite rows written** | **100,000 / day** | `VehicleState` `ctx.storage.put(...)`, `delete(...)`, `setAlarm()` (1 row each) |
+| **Durable Object SQLite rows read** | **5,000,000 / day** | `VehicleState` `ctx.storage.get(...)` on cold start |
+| **Durable Object requests** | **100,000 / day** | HTTP requests to DO stubs (every `/api/ingest` batch → 1 DO request; every `/latest` → 1 DO request), WebSocket messages, alarm invocations |
+| **Worker CPU per invocation** | **10 ms** | PBKDF2 (offloaded to `PasswordHasher` DO), `Intl.DateTimeFormat` construction, per-batch JSON serialization |
+
+Two rules that are easy to miss:
+
+1. **`ctx.storage.put({a, b, c, …})` with multiple keys is billed per key.** The old
+   `VehicleState.persist()` wrote 7 keys on *every* ingest batch (1–3 `put()` calls
+   per batch, each carrying the full `archive` array that grew to 2,000 rows). That
+   is **300k–1.8M DO rows written per day** for one car against a 100k ceiling. When
+   it ran out at **20:42:47 Beijing on 2026-12-28**, every ingest and WebSocket
+   request failed with `Error: Exceeded allowed rows read or written in Durable
+   Objects free tier.` (surfaced by the outer Worker as HTTP 500; `cpuTime` on
+   those calls was 1–3 ms). The bridge retried forever, its retry queue overflowed
+   and it dropped batches. The DO row-write quota does not fix itself until reset.
+
+2. **A locked i3's batches carry no new car information.** With the car asleep the
+   module can only get fresh readings from the OBD gateway roughly every half
+   hour. Storage is therefore split into **live** (`isLive(snap)`) and **idle**
+   regimes, and only *heartbeats* are throttled — a real change is written at once.
+
+### How it works now (`worker/vehicle-state.ts`, `worker/ingest.ts`, `worker/auth.ts`)
+
+| What | Live (`isLive`) | Idle (locked / asleep) |
+|---|---|---|
+| DO `state` key persistence (`meta`, `raw`, `trip`, `bucket`, `gate`, `pending` in **one key**) | at most every **10 s** | at most every **5 min** |
+| Immediate DO persist (`force`) | drive/charge start or finish, **or** `pending` non-empty after a failed D1 write | same |
+| `telemetry_samples` write | `sampleKey` changed **or** 5-min heartbeat | `sampleKey` changed **or** **30-min** heartbeat |
+| `telemetry_latest` upsert | `latestKey` changed **or** 60-s heartbeat | same |
+| R2 raw archive append | every batch (flushed every 200 rows or on alarm) | **every 5 min** |
+| WebSocket broadcast | when `latestKey` changes (plus a 1-min minimum frame so `ts` doesn't look frozen) | same |
+
+Other load-bearing details:
+
+* **`archive` is in memory only, never in DO storage.** It is flushed to R2
+  (NDJSON under `raw/<vehicleId>/<hour>/<firstTs>.ndjson`) at 200 rows, when the
+  minute rolls over via the alarm, or when the last batch of a quiet car is
+  flushed by the alarm. Eviction can lose at most 200 buffered raw deltas (the
+  same data is in D1 at coarser resolution). Keying by timestamp rather than a
+  persisted counter avoids overwriting objects after eviction.
+* **Alarm is bootstrapped in `load()`** (once per object via `getAlarm()` /
+  `setAlarm()`), runs every **5 min** (`ALARM_INTERVAL_MS`), flushes retained D1
+  `pending` events, the finished minute bucket and the R2 archive. Previously
+  `setAlarm()` only existed inside `alarm()`, so it never started.
+* **State storage is one key (`state`).** Cold-start `load()` reads one key, not
+  seven. It has a one-time migration path: if `state` is absent it reads the old
+  7 keys, persists `state`, deletes the old keys and flushes any old buffered
+  `archive` to R2 before finishing.
+* **`flushPending()` persists only on failure.** A D1 event that landed is already
+  in D1; an event retained on failure is saved to DO storage immediately so it
+  survives eviction instead of leaving an orphan `complete=0` drive/charge.
+* **`sampleKey` only contains columns `telemetry_samples` actually stores.**
+  Two fields are deliberately excluded:
+  * `elevationM` — measured on a *parked* car, GNSS altitude wanders across
+    6.5–20.5 m (14 m span). A 2 m quantum put it in **8 buckets** and defeated
+    elision completely (8,928 rows/day for a parked car). `step()` still computes
+    drive elevation gain/loss at full precision.
+  * `voltage12v` — not a column of `telemetry_samples` (it belongs to
+    `telemetry_latest`, where `latestKey` watches it at **whole volts** because
+    the car idles at 12.74 V right on the 12.75 rounding boundary of `toFixed(1)`).
+* **Remaining sharp edge:** the `vehicles.odometer_km` update gate
+  (`gate.lastOdoKm`) uses exact float inequality, so if the module ever reports
+  fractional float jitter on the odometer it can write an extra row per batch.
+
+Measured after the fix on the live parked car: **zero** `telemetry_samples` rows
+written over 3.7 minutes between heartbeats (down from one every 3 s), and
+`telemetry_latest` back on its 60 s heartbeat. Expected daily usage parked:
+
+| Metric | Before | Now (parked, 1 browser tab) | Free daily limit |
+|---|---|---|---|
+| D1 rows written | ~100k+ (quota exhausted) | **~4,500** | 100,000 |
+| DO rows written | 300k–1.8M (quota exhausted) | **~870** | 100,000 |
+| DO requests | ~86k ingest + `/latest` | **~28.8k** ingest (3 s bridge flush) + `/latest` | 100,000 |
+
+What is **never** thinned: the state machine `step()` and minute bucket
+`updateBucket()` see every batch, so drive/charge boundaries, energy integration
+and `telemetry_1m` aggregates are unchanged.
+
+Bridge/endpoint settings that keep this budget (already applied on the production host):
+`/api/ingest` updates `vehicle_credentials.last_seen_at` at most **once per 60 s**
+per tenant; `getSession()` updates `sessions.last_seen_at` at most **once per 15 min**
+per session (stateless: checked against the DB value read in the same query, not
+in-memory, so multiple isolates stay correct).
+
+## Agent API (`/api/v1`)
+
+Settings → **API Token（智能体接入）** mints a personal token `ovms_<random>`.
+Only its SHA-256 is stored, in **KV** (so token auth keeps working even if D1's
+daily write quota is spent). Tokens are read-only, scoped to the owner's
+`user_id`, require a verified email and active account, and support up to 10 per
+user.
 
 ```bash
 curl -H "Authorization: Bearer $OVMSMATE_TOKEN" https://ovmsmate.com/api/v1
@@ -161,51 +299,56 @@ curl -H "Authorization: Bearer $OVMSMATE_TOKEN" \
   https://ovmsmate.com/api/v1/vehicles/<id>/status
 ```
 
-`GET /api/v1` is a self-describing endpoint index: `me`, `vehicles`, `status`,
-`metrics` (full raw OVMS metric map with parsed values), `telemetry`, `drives`,
-`charges`, their point curves, `summary`, and `tariffs`. The surface is
-read-only and every query is scoped by the token owner's `user_id`.
+| Endpoint | Returns |
+|---|---|
+| `GET /api/v1` | Self-describing endpoint index |
+| `GET /api/v1/me` | Token owner and scopes |
+| `GET /api/v1/vehicles` | Vehicles owned by the token owner, with last-known headline values |
+| `GET /api/v1/vehicles/:id` | One vehicle and its MQTT connection state |
+| `GET /api/v1/vehicles/:id/status` | Server-derived status: activity, freshness, lock, doors, charging |
+| `GET /api/v1/vehicles/:id/metrics` | Full raw OVMS metric map with parsed values (`?prefix=`) |
+| `GET /api/v1/vehicles/:id/telemetry` | Time series (`?from=&to=&resolution=1m\|raw&limit=`) |
+| `GET /api/v1/vehicles/:id/drives` | Drive log (`?from=YYYY-MM-DD&to=YYYY-MM-DD&limit=&offset=`) |
+| `GET /api/v1/vehicles/:id/drives/:driveId/points` | Drive trajectory (`?max=`) |
+| `GET /api/v1/vehicles/:id/charges` | Charge sessions incl. cost and `cost_breakdown` |
+| `GET /api/v1/vehicles/:id/charges/:chargeId/points` | Charge power curve |
+| `GET /api/v1/vehicles/:id/summary` | Lifetime aggregates |
+| `GET /api/v1/tariffs` | Charging locations and peak/valley segments |
 
-## Position
+A WorkBuddy skill (`ovmsmate`) uses this same API.
 
-A position is only reported when the module says it has a GNSS fix
-(`v.p.gpslock`). That gate is not paranoia: the module leaves its last
-coordinates in the metric table after the receiver loses lock, and because OVMS
-only publishes *changed* metrics, a carried-forward coordinate would otherwise
-be rebroadcast forever and drawn as the car's current location.
+## Closed beta and authentication
 
-The failure mode is easy to hit. On this car `location status` reported
-`0.000000,0.000000 (without GPS lock)` while `v.p.latitude` still held a
-plausible-looking Shanghai coordinate — so the dashboard showed a confident map
-pin for a position the module could not see. With no fix the API now returns
-`null` coordinates and `freshness.gpsFix: false`, and the UI says so instead of
-drawing a pin.
+Registration is open, but an account grants no data access by itself:
 
-Note that the module omits `v.p.gpslock` entirely when it cannot see any
-satellites, so an absent metric is treated as "no fix" rather than "unknown".
-`v.p.gpslock` and `v.p.satcount` are in `IMMEDIATE_METRICS` so a fix arriving
-or dropping is pushed at once rather than waiting for the next scheduled update.
+1. Register and sign in. Unverified accounts can sign in and submit a beta
+   application, but data endpoints return `403 email_not_verified`.
+2. Submit a beta application (car, module, contact).
+3. An admin approves in the **Review** tab. If the applicant's email is still
+   unverified, approval issues a one-time verification link to hand over.
+4. Add a vehicle and paste the generated OVMS commands into the module console.
 
-## Closed beta
+Auth details:
 
-Registration is open, but an account grants nothing on its own: minting MQTT
-credentials is gated behind a human review.
-
-1. Register and sign in. (Unverified accounts can sign in — see the mail note
-   below — but every data endpoint returns `403 email_not_verified`.)
-2. Submit a beta application with your car, module and a contact method.
-3. An administrator approves it in the **Review** tab. If your address is still
-   unverified, approving returns a one-time verification link to hand over.
-4. Add a vehicle, copy the generated OVMS commands into the module console, and
-   data starts flowing.
-
-Administrators are listed in the `ADMIN_EMAILS` Worker variable — deliberately
-not a database column, so the role cannot be escalated into by editing a row.
+* Passwords are PBKDF2-HMAC-SHA256 with a server-side `PASSWORD_PEPPER`.
+  `PASSWORD_ITERATIONS` is **100,000** — Workers WebCrypto rejects iteration
+  counts above 100,000 on *all* plans, so 600k is not reachable with PBKDF2.
+  Hash/verify runs inside the `PasswordHasher` DO (~8 ms CPU) so the outer
+  Worker's 10 ms budget is spent on I/O waiting for the stub.
+* Session cookie `__Host-ovmsmate_session` (14 days, `Secure`, `HttpOnly`,
+  `SameSite=Lax`). State-changing requests require `X-Requested-With: ovmsmate`.
+* When D1 session writes fail, `login` falls back to a signed stateless cookie
+  (2 h TTL, HKDF-derived from `DATA_KEY`) so users are not locked out by an
+  exhausted D1 write quota.
+* Rate limiting (KV) and progressive lockout on failed logins.
+* Admins are listed in the `ADMIN_EMAILS` var (`dicsonpan@gmail.com` by default) —
+  deliberately not a DB column.
 
 ## Setting up the module
 
-Adding a vehicle in the UI generates a block of commands. Paste them into the
-module's web console or SSH shell one line at a time:
+Adding a vehicle in the UI (Cars tab) generates MQTT credentials, queues the
+tenant creation for the bridge, and produces a block of OVMS commands. Paste them
+one line at a time into the module's web console or SSH shell:
 
 ```
 config set server.v3 server mqtt.ovmsmate.com
@@ -219,118 +362,263 @@ config set server.v3 updatetime.charging 10
 config set server.v3 updatetime.awake 30
 config set server.v3 updatetime.idle 600
 config set server.v3 updatetime.immediately yes
-config set server.v3 metrics.immediately v.p.speed,v.b.power,...
+config set server.v3 metrics.immediately v.p.speed,v.b.power,…
 server v3 start
 ```
 
-Three things that cost time if you get them wrong:
+(Exact `metrics.immediately` list is `IMMEDIATE_METRICS` in `worker/metrics.ts`.)
 
-* The V3 password lives at **`password/server.v3`**, not `server.v3 password`.
-* `updatetime.keepalive` defaults to 1740 s, so the broker's `max_keepalive`
-  must be at least that or the module is disconnected right after connecting.
-* The generated `metrics.immediately` list must include **`v.p.gpslock`**.
-  Without it the position gate has nothing to read: a fix that arrives or drops
-  is not pushed until the next scheduled update, so the dashboard keeps showing
-  the previous answer. See [Position](#position).
+Things that cost time if you get them wrong:
 
-## Deploying
+* `config set server.v3 password <pw>` is the parameter-group form used by the
+  module UI generator; don't mix it with slash paths from other OVMS setups.
+* `updatetime.keepalive` defaults to 1740 s — the broker's `max_keepalive` must be
+  at least that high or the module gets disconnected right after connecting.
+* The generated `metrics.immediately` list must include **`v.p.gpslock`**, plus
+  `v.d.*` and `v.e.locked` for lock/door badges.
+* Vehicle `id` in OVMS stays as-is (it is only the MQTT client id).
+* Endpoint host/port/TLS come from Worker vars `MQTT_PUBLIC_HOST` (`mqtt.ovmsmate.com`),
+  `MQTT_PUBLIC_PORT` (`18884`) and `MQTT_PUBLIC_TLS` (`"false"`).
+
+## Client setup and building
+
+### Android (`android/`, Capacitor 8)
+
+* Package `com.ovmsmate.app`, `minSdkVersion` 24, `compileSdkVersion` /
+  `targetSdkVersion` 36, Java 21 build toolchain, Capacitor 8.7.2 (plugins:
+  App, Clipboard, Network, Share, SplashScreen, StatusBar).
+* **Deliberate architecture choice:** `capacitor.config.ts` sets `server.url` to
+  `https://ovmsmate.com` and `allowNavigation` to `ovmsmate.com`, `www.ovmsmate.com`,
+  `api.ovmsmate.com`. The WebView's document origin is the production site itself,
+  so the `__Host-` cookie, relative `/api/*`, CSRF header and `wss://` stream work
+  with zero backend or CORS changes. Trade-off: it is an online shell with no
+  offline business data. Do not override via `CAP_SERVER_URL` in release builds.
+* `MainActivity.java` adds hardware-back navigation through WebView history and a
+  red offline banner (`ConnectivityManager` callback; reloads when network
+  returns). `usesCleartextTraffic="false"`. Only permission: `INTERNET`.
+* Icons/launch screens use the `brand/` mark; `onDestroy()` must stay `public`
+  to match Capacitor 8's `BridgeActivity.onDestroy()` (fixed in CI).
+
+Build via GitHub Actions (no local Android Studio needed):
+
+1. Push to `main` (changes to `android/**`, `capacitor.config.ts`, SPA files trigger
+   it automatically) or run Actions → **Build Android shell (cloud, no local
+   Android SDK needed)** manually (`workflow_dispatch`).
+2. The workflow (`ubuntu-latest`, Node 22, Temurin JDK 21) installs
+   `platforms;android-36` on the preinstalled SDK, runs `npm ci`, `npm run build`,
+   `npm run cap:sync`, `npm run guard:shells`, then `./gradlew assembleDebug`.
+3. Download artifact **`ovms-mate-android-debug`** → `app-debug.apk`
+   (~4.5 MB, debug-signed, ready to sideload). `dist/` is gitignored; APK binaries
+   are not committed to git.
+
+Build locally (requires JDK 21 + Android SDK 36):
+`npm run cap:build:android` (runs `cap sync` + `assembleDebug`). CI is verified
+passing; the workflow file lives on the default branch `main` and pushing changes
+to `.github/workflows/` requires a PAT with `workflow` scope.
+
+### HarmonyOS NEXT (`harmony/`, ArkTS Stage model)
+
+* `bundleName` `com.ovmsmate.app`, `versionName` `1.0.0`, device types `phone` and
+  `tablet`, permissions `ohos.permission.INTERNET` and `ohos.permission.GET_NETWORK_INFO`.
+* **ArkWeb origin is `https://ovmsmate.com`** (`Index.ets` `APP_ORIGIN`), with
+  `javaScriptAccess(true)`, `domStorageAccess(true)`, `geolocationAccess(false)`,
+  `mixedMode(MixedMode.None)`. Includes a loading progress bar, an offline banner,
+  a retry screen only when the **main frame** errors (`event.request.isMainFrame()`),
+  and back handling via `controller.accessBackward()`.
+* `EntryAbility.ets` uses non-immersive window layout with background and
+  status/navigation bar colours set to `#0F172A` so light-mode gesture bars don't
+  show a white strip.
+* **Toolchain version in the repo:** `compatibleSdkVersion` and `targetSdkVersion`
+  are `"6.1.0(23)"` and `modelVersion` is `"6.1.1"` — pinned for Huawei Cloud
+  DevSpace 26.0.0 (DevEco 6.x). For a local DevEco targeting HarmonyOS NEXT API 12,
+  set `compatibleSdkVersion` back to `"12"`. `harmony/build-profile.json5` keeps
+  `signingConfigs` empty; never commit `.p12`/`.cer`/`.p7b` (already in
+  `harmony/.gitignore`).
+* `harmony/hvigor/hvigor-config.json5` is **source** — keep it tracked in git (do
+  not re-add `harmony/hvigor/` to `.gitignore`).
+
+Build in Huawei Cloud DevSpace (no local DevEco Studio):
+
+1. 华为云「鸿蒙开发实践中心」→ 作业中心 → 项目管理 → 新建项目 → 「体验版」（免费 3 小时，免 AK/SK）。
+   Fill in: 名称 `OVMS Mate`, 本地工作目录 `ovms-mate-harmony`, 技术模板 **空项目**,
+   Git 仓库地址 **留空**（SSH 回写用）, 案例公仓地址
+   `https://github.com/dicsonpan/OVMS-Mate.git`.
+2. Inside the environment:
+
+   ```bash
+   cd harmony
+   export PATH="$HOME/command-line-tools/bin:$PATH"
+   export DEVECO_SDK_HOME="$HOME/command-line-tools/sdk"
+   ohpm install --all
+   hvigorw assembleHap --mode module -p module=entry -p product=default --no-daemon
+   ```
+
+3. Output: `entry/build/default/outputs/default/entry-default-unsigned.hap`.
+   **Unsigned HAPs cannot be installed on a real device.** Sign with a Huawei
+   developer debug/release certificate and profile in DevEco Studio (or
+   `hap-sign-tool.jar`). See `docs/SHELLS_ANDROID_HARMONY.md` for the full walk-through.
+
+### WeChat mini program (`ovmsmate/`)
+
+Native mini program (WXML/WXSS/JS, no framework build step), AppID
+`wx36ea0c8fd970d126`, `urlCheck: true`.
+
+* **Uses `/api/v1` Bearer tokens, not cookies.** WebSocket and cookie session are
+  browser-only. Open the **我的 (Profile)** tab, paste an `ovms_…` token minted on
+  the web Settings page (supports clipboard paste and a "test connection" button),
+  and optionally change the API base (defaults to `https://ovmsmate.com`). The
+  token and base are stored via `wx.setStorageSync`.
+* **Four pages** (tab labels in parentheses, navigation-bar titles after the colon):
+  * `pages/index` (**车辆** tab; 车辆状态): vehicle picker, server-derived activity badge,
+    freshness indicator, SoC / range / speed / power / odometer cards and
+    lock/door/charge flags. Loads on `onShow` and pull-down refresh — **no polling
+    timer** (by design, to keep request/DO volume low).
+  * `pages/trips` (**记录** tab; 行程与充电): segmented 行程 / 充电 list, latest 50 entries.
+  * `pages/detail` (记录详情, no tab): metrics summary (distance/duration/kWh/efficiency or
+    grid/battery kWh/cost) plus a simple CSS bar curve (up to 40 bars of speed or
+    grid/power). **Does not draw a route map yet.**
+  * `pages/profile` (**我的** tab; 我的): token & API base configuration, connection
+    test, account summary (vehicles, drives, charges, km, total cost).
+
+Run it:
+
+1. Open WeChat DevTools → 导入项目 → select the **`ovmsmate/` directory** (not the
+   repo root). `project.config.json` is committed with `appid` set;
+   `project.private.config.json` and `ovmsmate/.workbuddy/` are gitignored local
+   files.
+2. Because `urlCheck` is `true`, add **`https://ovmsmate.com`** to the mini
+   program's **request 合法域名** whitelist in 微信公众平台 → 开发管理 → 开发设置
+   (or temporarily enable 不校验合法域名 in DevTools for local debugging only).
+   The AppID must belong to an account you can manage; with no AppID permission you
+   can use DevTools' 测试号 mode.
+3. Mint a token on `https://ovmsmate.com` (Settings → **API Token（智能体接入）**), paste it in
+   我的 → 保存配置, and pull to refresh on 车辆.
+
+### Static shell security gate
+
+`npm run guard:shells` runs `scripts/check-shell-origins.mjs` (19 checks): it fails
+if Capacitor's `server.url` drifts from `https://ovmsmate.com`, if mixed content or
+cleartext traffic is enabled, if HarmonyOS `APP_ORIGIN` changes, or if CORS /
+ATS relaxation appears. CI runs it before building the APK.
+
+## Deploying the backend
 
 ### Cloudflare
+
+`wrangler` is not a local `devDependency`; run it via `npx wrangler` (or
+`npm i -D wrangler`). Assets come from `./dist`, so run `npm run build` before
+`wrangler deploy`.
 
 ```bash
 npm install
 npx wrangler d1 migrations apply ovmsmate --remote
 npx wrangler secret put PASSWORD_PEPPER     # 32+ random bytes
-npx wrangler secret put DATA_KEY            # base64 of 32 random bytes
+npx wrangler secret put DATA_KEY            # base64 of 32 random bytes (AES-256-GCM)
 npx wrangler secret put INGEST_HMAC_KEY     # shared with the bridge
 npm run build && npx wrangler deploy
 ```
 
-`wrangler.toml` holds the bindings and the non-secret configuration:
-`ADMIN_EMAILS`, `PASSWORD_ITERATIONS`, and `MQTT_PUBLIC_HOST` / `_PORT` / `_TLS`
-— the last three exist so the endpoint handed to modules can be switched between
-clear text and TLS without a code change.
+Non-secret config lives in `wrangler.toml`:
 
-### Broker host
+* Bindings: D1 `DB` (`ovmsmate`), KV `KV`, R2 `ARCHIVE` (`ovmsmate-archive`),
+  Durable Objects `VEHICLE_STATE` (`VehicleState`) and `PASSWORD_HASHER`
+  (`PasswordHasher`, migrations tags `v1`/`v2` use `new_sqlite_classes`), Send
+  Email `EMAIL`, static assets `ASSETS` (`run_worker_first = ["/api/*"]`).
+* Routes: `api.ovmsmate.com`, `ovmsmate.com`, `www.ovmsmate.com` (custom domains).
+* Cron trigger: `17 3 * * *` (03:17 UTC daily) → `scheduled()` deletes
+  `telemetry_samples` older than `RAW_RETENTION_DAYS` (14 days), expired
+  `auth_tokens` (older than 7 days past expiry), `sessions` (30 days past expiry),
+  completed `mqtt_jobs` (30 days), `telemetry_1m` older than 2 years (730 days),
+  and `audit_logs` older than 180 days.
+* Other vars: `SESSION_TTL_SECONDS` (1209600), `AUTH_TOKEN_TTL_SECONDS` (86400),
+  `PASSWORD_ITERATIONS` ("100000"), `ADMIN_EMAILS`, `MQTT_PUBLIC_*`.
+* `[limits] cpu_ms` is deliberately absent: Workers Free does not allow raising it.
 
-A dedicated mosquitto instance plus the bridge, both under systemd. The bridge
-is bundled to a single dependency-free file:
+### Broker host and bridge
+
+A dedicated mosquitto instance (`ovmsmate-mqtt.service`) and the bridge
+(`ovmsmate-bridge.service`) run under systemd on the broker host. The bridge is
+bundled into one dependency-free CJS file (output is CJS because `mqtt` uses
+dynamic `require` of Node built-ins):
 
 ```bash
 cd bridge && npm install && node build.mjs
-# copy dist/bridge.cjs to /opt/ovmsmate/bridge/, then:
+# copy dist/bridge.cjs to /opt/ovmsmate/bridge/bridge.cjs, then:
 systemctl restart ovmsmate-bridge
 ```
 
-Its environment (`/etc/ovmsmate/bridge.env`) supplies `MQTT_BRIDGE_USER`,
-`MQTT_BRIDGE_PASS`, `API_BASE`, `INGEST_HMAC_KEY` and the paths to the mosquitto
-password file. Tenant credentials are created and deleted by the bridge from
-jobs the Worker queues, so no admin port is exposed.
+Environment is `/etc/ovmsmate/bridge.env` (`EnvironmentFile=` in the unit):
 
-The bridge retries every request three times with a short per-attempt timeout
-and re-signs each attempt, because the broker host reaches Cloudflare over a
-long, lossy path (terminated in LAX; roughly one request in five times out).
-Ingest is idempotent, so a retry of a batch that already landed is recognised as
-a duplicate rather than rejected.
+| Variable | Default / production value | Purpose |
+|---|---|---|
+| `MQTT_BRIDGE_USER`, `MQTT_BRIDGE_PASS` | required (secret) | MQTT bridge login on the local broker |
+| `API_BASE` | required (`https://api.ovmsmate.com`) | Worker ingest/provisioning base URL |
+| `INGEST_HMAC_KEY` | required (secret) | HMAC key shared with the Worker |
+| `BROKER_URL`, `BROKER_CA_FILE` | `mqtts://127.0.0.1:18883`, CA path | Broker connection |
+| `PASSWD_FILE`, `MOSQUITTO_PASSWD`, `RELOAD_CMD` | mosquitto passwd path etc. | Applying tenant create/delete jobs |
+| `FLUSH_INTERVAL_MS` | default `1000` in code; **3000 in production** | Flush cadence; raising it directly cuts DO and Worker request counts |
+| `REQUEST_TIMEOUT_MS` | `10000` | Per-attempt HTTP timeout |
+| `MAX_METRICS_PER_BATCH` | `400` | Cap per tenant batch (server cap is 500/batch, 200 batches/request, 1 MiB body) |
+| `MAX_QUEUE_BATCHES` | `2000` | In-memory retry queue cap |
+| `JOB_POLL_INTERVAL_MS` | `30000` | Provisioning job poll interval |
+| `STATE_FILE` | `/var/lib/ovmsmate-bridge/state.json` | Persists per-tenant monotonic `seq` numbers (mode 0600) |
+
+How ingest failures behave (read this before changing queue settings):
+
+* Requests are HMAC-signed over `${ts}.${body}` (or `${ts}.${pathname}${search}`
+  for GET) with timestamp window ±300 s on the Worker. `signedFetch` retries
+  **only network errors / timeouts** up to 3 times (500 ms × attempt backoff),
+  re-signing each attempt. HTTP responses such as 500 are **not** retried inside
+  `signedFetch`.
+* On any HTTP failure `flush()` puts the slice (up to 100 batches) back at the
+  front of an **in-memory** `retryQueue` and stops for that tick; the next tick
+  retries the backlog plus new batches. **Restarting the bridge clears
+  `retryQueue`** (only sequence numbers are persisted in `state.json`).
+* If `retryQueue` exceeds `maxQueueBatches` (default 2,000), **oldest batches are
+  dropped** (`retry queue overflow, dropped oldest batches` in journald). During
+  the DO quota outage described above this meant continuous data loss. Run
+  `journalctl -u ovmsmate-bridge -f` to watch for `ingest failed` or `overflow`.
+* Duplicate batches (same `seq` and `ts` already processed) are acknowledged as
+  `duplicate: true`, not errors, so bridge retries after a lost response are safe.
 
 ## Known limitations
 
-**The module cannot connect to our broker over TLS.** Its TLS stack rejects
-every certificate chain we can issue — Let's Encrypt and ZeroSSL were both
-tried, with and without a self-signed root appended, at full chain and at leaf
-only. RSA versus ECDSA, chain size, SNI and keepalive were each ruled out by
-measurement; the module reaches `digicert.com` and `amazon.com` fine. The
-internal test therefore runs over **clear text on port 18884**, which means MQTT
-passwords cross the public internet unencrypted. Credentials will be rotated
-before the service opens.
-
-**Transactional mail does not work on the Workers Free plan.** Cloudflare only
-delivers to addresses already verified in the account, so registration and
-password-reset mails fail for everyone. The beta flow works around it with
-administrator-issued verification links; a password reset still needs an
-administrator. Upgrading to Workers Paid fixes both, and also allows
-`PASSWORD_ITERATIONS` to go back to the OWASP-recommended 600,000.
-
-**The broker host → Cloudflare path is slow and lossy.** Ingest is batched and
-retried, so nothing is lost, but expect a few seconds of latency.
-
-**Historical telemetry is aggregated, not raw.** `telemetry_samples` keeps 14
-days; `telemetry_1m` keeps two years. Charts read the minute aggregates.
-
-**Write volume is thinned, not just retained.** The module pushes a batch every
-two seconds whether or not anything changed — measured on the live car, 1,490 of
-one day's samples landed in a single hour while the car was asleep, every one of
-them carrying the same SoC, power and speed. Written naively that is ~88,000 D1
-row writes a day per vehicle, which is most of the 100,000 Workers Free ceiling
-before storage is even considered.
-
-The Durable Object therefore writes `telemetry_samples` and `telemetry_latest`
-only when a quantised fingerprint of what those tables actually store has
-changed, or when a heartbeat has elapsed (5 min and 1 min respectively). A
-simulated day — 20 h parked, 1 h driving, 3 h charging — drops from 87,840 row
-writes to 10,466, an 8.4× reduction.
-
-Three things are deliberately *not* thinned, because they are what the thinning
-is trying to protect:
-
-* the drive/charge state machine still sees every batch, so detection, power
-  integration and trip boundaries are unchanged;
-* `telemetry_1m` still aggregates every batch, so the charts lose nothing;
-* the R2 archive still records every metric at full resolution, so nothing is
-  irrecoverable.
-
-The per-batch `payload` delta was also dropped from `telemetry_samples`: no API
-reads it, and R2 holds the same record at full fidelity.
-
-**Default tariff rate and currency are device-local.** Charging *locations* live
-in the database; the fallback rate used when no location matches is kept in
-`localStorage`, since the server has nowhere to put a per-user default. The
-authoritative per-session cost is nevertheless computed on the server from the
-matched location's segments, the vehicle timezone and the power curve.
-
-**AI insight was removed.** Drive logs no longer call an LLM and settings no
-longer hold a provider key; migration `0003_drop_ai_configs.sql` drops the
-retired table. Data analysis is expected to happen through the agent API.
+* **Module → broker traffic is plaintext MQTT (port 18884).** The OVMS module's
+  TLS stack rejects every certificate chain tested (Let's Encrypt and ZeroSSL,
+  full chain and leaf, RSA and ECDSA, SNI/chain-size/keepalive variations ruled
+  out), while `digicert.com` / `amazon.com` work. MQTT passwords cross the public
+  internet unencrypted until this is solved; `MQTT_PUBLIC_PORT` / `MQTT_PUBLIC_TLS`
+  are ready to flip back to `18883` / `true`. Broker → Worker traffic is HTTPS.
+* **Transactional mail does not work on Workers Free.** Cloudflare Email Service
+  on the Free plan only delivers to addresses already verified in the Cloudflare
+  account. The closed-beta flow works around it with admin-issued verification
+  links; password resets still need an admin. `/api/health` exposes
+  `emailAvailable` (stored in KV) so the SPA can show an honest banner.
+  PBKDF2's 100,000-iteration ceiling is a WebCrypto platform limit, not a Free-plan
+  limit — Workers Paid does not raise it.
+* **Broker host → Cloudflare path is slow and lossy** (long-haul route to US West;
+  per-attempt timeouts occur). Batching and idempotent retries smooth it out, but
+  allow for multi-second latency.
+* **History resolution and retention.** `telemetry_samples` keeps 14 days;
+  `telemetry_1m` keeps 2 years and feeds the history charts. Full-resolution raw
+  deltas go to R2 as hourly NDJSON files (`raw/<vehicleId>/<hour>/…`), thinned to a
+  5-minute heartbeat while the car is idle. There is no browser UI for browsing R2.
+* **Default tariff rate / currency is device-local** (`localStorage`) for display
+  fallback; stored session costs come from server-side locations/segments.
+* **AI insight was removed.** Drives and charges are not sent to any LLM;
+  migration `0003_drop_ai_configs.sql` dropped the old `ai_configs` table.
+  Analysis goes through the agent API (`/api/v1`) and the WorkBuddy skill.
+* **Native shells are online-only and not store-packaged.** Both WebView shells
+  need connectivity. Releasing on Chinese Android stores or AppGallery requires
+  ICP / APP 备案 (an "overseas app" exemption generally requires an overseas
+  entity and overseas-only servers). Release APKs must be signed with your own
+  keystore; HAPs need Huawei signing. `capacitor` `server.url` / `allowNavigation`
+  are officially documented as not intended for production — accepted here for a
+  thin online container and guarded by `npm run guard:shells`.
+* **WeChat mini program constraints.** It needs a registered mini program AppID
+  you control with `https://ovmsmate.com` whitelisted, and a user must paste an
+  `ovms_` token (no password login in the mini program). It has no live WebSocket
+  and no trajectory map.
 
 ## Migrating from the old Supabase deployment
 
@@ -343,23 +631,38 @@ for f in migration-out/*.sql; do
 done
 ```
 
-Drives and charges carry over with their routes and power curves. Drive
-trajectories are capped at 400 points each (the read endpoint already downsamples
-to 2,000, and some legacy drives carried 70,000), telemetry becomes minute
-aggregates, and only the last 14 days of raw samples are imported because that
-table is swept on a 14-day retention policy. Every statement is
-`ON CONFLICT DO NOTHING`, so re-running is safe.
+Drives and charges carry over with routes and power curves. Drive trajectories
+are capped at 400 points per legacy drive (the read endpoint already downsamples
+to 2,000), telemetry becomes minute aggregates, and only the last 14 days of raw
+samples are imported because `telemetry_samples` is swept on a 14-day policy.
+Statements use `ON CONFLICT DO NOTHING`, so re-running is safe.
+`supabase_schema.sql` is kept only as reference.
 
 ## Development
 
 ```bash
 npm install
-npm run dev                 # Vite dev server
-npx tsc --noEmit            # frontend types
-npx tsc -p tsconfig.worker.json --noEmit
-cd bridge && npx tsc -p tsconfig.json --noEmit
+npm run dev                                  # Vite dev server (SPA only; Worker routes need `wrangler dev`)
+npm run build                                # production SPA bundle into dist/ (needed by wrangler deploy)
+npm run guard:shells                         # 19 static origin / transport checks for shells
+
+npx tsc --noEmit                             # frontend types
+npx tsc -p tsconfig.worker.json --noEmit     # Worker + Durable Object types
+(cd bridge && npx tsc -p tsconfig.json --noEmit)  # bridge types (requires bridge/node_modules)
+node bridge/build.mjs                        # bundle bridge to bridge/dist/bridge.cjs
 ```
+
+Notes for contributors:
+
+* Local web + API dev needs `wrangler dev` (bindings in `wrangler.toml`) or
+  serving `dist/` with API proxied to a running Worker, since `vite dev` alone
+  serves only static assets.
+* Do not commit `.env` files, API tokens, keystore/signing files, `analysis/`
+  exports (contain real coordinates and driving history), or `project.private.config.json`.
+* When editing in a directory synced by an external file-sync tool, verify
+  `git diff` / file sizes before `wrangler deploy` — sync conflict handling can
+  truncate or rename `.ts` files mid-edit.
 
 ## License
 
-Distributed under the MIT License.
+MIT.

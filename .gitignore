@@ -41,12 +41,19 @@ build
 # Generated migration SQL (rebuild with scripts/migrate-supabase.mjs)
 migration-out
 
-# WorkBuddy session memory
+# WorkBuddy session memory and local app descriptors
 .workbuddy
+.wbapp_*.genie
 
-# HarmonyOS build artifacts
+# WeChat DevTools per-machine settings (project.config.json is the shared one)
+project.private.config.json
+
+# Local telemetry exports -- contain real home coordinates and driving history.
+# This repository is public; never commit them.
+analysis/
+
+# HarmonyOS build cache (harmony/hvigor/hvigor-config.json5 IS source and must be committed)
 harmony/.hvigor/
-harmony/hvigor/
 
 # CodeArts Doer workspace
 .codeartsdoer/
