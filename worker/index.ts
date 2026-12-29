@@ -40,6 +40,7 @@ import {
   handleVehicles,
 } from './api';
 import { handleBridgeJobAck, handleBridgeJobs, handleIngest } from './ingest';
+import { handleMapProxy } from './map-proxy';
 import { handleToken, handleTokens } from './tokens';
 import { handleV1 } from './api-v1';
 import { VehicleState } from './vehicle-state';
@@ -55,6 +56,13 @@ export default {
   async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    // Tencent Location Service key proxy. Not under /api/ because the SDK
+    // builds its own paths under the serviceHost prefix; it is authenticated
+    // and origin-locked inside the handler.
+    if (path.startsWith('/_TMapService')) {
+      return handleMapProxy(request, env);
+    }
 
     if (!path.startsWith('/api/')) {
       // Everything else is the SPA; the assets binding handles 404 -> index.

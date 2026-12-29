@@ -4,6 +4,13 @@ import { ChargeSession, OvmsConfig } from '../types';
 import { AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { fetchCharges } from '../services/dataService';
 import { calculateSessionBreakdown, calculateSessionCost } from '../services/costCalculator';
+import {
+  formatDate as fmtDate,
+  formatTime as fmtTime,
+  useI18n,
+} from '../services/i18n';
+import { useMapProvider } from '../services/mapProvider';
+import { formatCoords, reverseGeocode } from '../services/geocode';
 
 interface ChargingStatsProps {
   vehicleId: string;
@@ -15,6 +22,7 @@ const PAGE_SIZE = 50;
 const CHART_COUNT = 50;
 
 const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
+  const { t } = useI18n();
   const getToday = () => new Date().toISOString().split('T')[0];
   const getFirstDayOfMonth = () => {
     const d = new Date();
@@ -56,7 +64,7 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
       setCharges(newCharges);
     } catch (err) {
       setCharges([]);
-      setError(err instanceof Error ? err.message : '加载充电记录失败');
+      setError(err instanceof Error ? err.message : t('charging.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -108,7 +116,7 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
       
       {/* SUMMARY HEADER */}
       <div className="flex justify-between items-end px-1">
-        <h3 className="text-2xl font-bold text-white">Charging History</h3>
+        <h3 className="text-2xl font-bold text-white">{t('charging.title')}</h3>
       </div>
 
       <div className="grid grid-cols-2 gap-4">
@@ -118,7 +126,7 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
                  <path fillRule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clipRule="evenodd" />
                </svg>
            </div>
-           <div className="text-[0.6875rem] text-slate-400 uppercase font-bold tracking-wider mb-1">Total Added</div>
+           <div className="text-[0.6875rem] text-slate-400 uppercase font-bold tracking-wider mb-1">{t('charging.totalAdded')}</div>
            <div className="text-3xl font-bold text-green-400">
              {summary.totalKwh.toFixed(1)} <span className="text-sm font-normal text-slate-500">kWh</span>
            </div>
@@ -130,12 +138,12 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
                  <path fillRule="evenodd" d="M18 9H2v5a2 2 0 002 2h12a2 2 0 002-2V9zM4 13a1 1 0 011-1h1a1 1 0 110 2H5a1 1 0 01-1-1zm5-1a1 1 0 100 2h1a1 1 0 100-2H9z" clipRule="evenodd" />
                </svg>
            </div>
-           <div className="text-[0.6875rem] text-slate-400 uppercase font-bold tracking-wider mb-1">Total Cost</div>
+           <div className="text-[0.6875rem] text-slate-400 uppercase font-bold tracking-wider mb-1">{t('charging.totalCost')}</div>
            <div className="text-3xl font-bold text-white">
              {formatCurrency(summary.totalCost)}
            </div>
            {(!config.costPerKwh && (!config.locations || config.locations.length === 0)) && (
-               <div className="text-[0.5625rem] text-orange-400 mt-1">Configure cost in Settings</div>
+               <div className="text-[0.5625rem] text-orange-400 mt-1">{t('charging.configureCost')}</div>
            )}
         </div>
       </div>
@@ -143,10 +151,10 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
       {/* FILTER BAR */}
       <div className="bg-slate-900/50 p-3 rounded-xl border border-slate-800 flex flex-col gap-3">
          <div className="flex flex-wrap gap-2">
-            <button onClick={setThisMonth} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">本月</button>
-            <button onClick={() => setPreset(3)} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">近三月</button>
-            <button onClick={() => setPreset(6)} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">近半年</button>
-            <button onClick={() => setPreset(12)} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">近一年</button>
+            <button onClick={setThisMonth} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">{t('period.thisMonth')}</button>
+            <button onClick={() => setPreset(3)} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">{t('period.last3')}</button>
+            <button onClick={() => setPreset(6)} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">{t('period.last6')}</button>
+            <button onClick={() => setPreset(12)} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">{t('period.last12')}</button>
          </div>
          <div className="flex gap-2 items-center justify-between">
              <div className="flex gap-2 items-center flex-1">
@@ -170,14 +178,14 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
                  onClick={handleFilter}
                  className="bg-blue-600 hover:bg-blue-500 text-white px-4 py-1.5 rounded-lg text-xs font-bold transition-colors"
              >
-                 Filter
+                 {t('drives.filter')}
              </button>
          </div>
       </div>
 
       <div className="flex justify-between items-center px-1">
         <span className="text-[0.625rem] text-slate-500 uppercase tracking-widest font-bold">
-            Recent Sessions{charges.length >= PAGE_SIZE ? ` (上限 ${PAGE_SIZE})` : ''}
+            {t('charging.recent')}{charges.length >= PAGE_SIZE ? ` ${t('charging.capped', { count: PAGE_SIZE })}` : ''}
         </span>
       </div>
 
@@ -187,11 +195,11 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
         </div>
       )}
 
-      {loading && <div className="text-center text-slate-500 py-8 text-sm">加载中…</div>}
+      {loading && <div className="text-center text-slate-500 py-8 text-sm">{t('common.loading')}</div>}
 
       {charges.length === 0 && !loading && !error && (
         <div className="bg-slate-800/50 border border-dashed border-slate-700 rounded-xl p-10 text-center text-slate-500 text-sm">
-          No charge sessions found.
+          {t('charging.empty')}
         </div>
       )}
 
@@ -206,40 +214,38 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
 
 // --- Sub-component: Individual Charge Card ---
 const ChargeCard: React.FC<{ charge: ChargeSession; config: OvmsConfig; formatCurrency: (v: number) => string }> = ({ charge, config, formatCurrency }) => {
-    const [displayLocation, setDisplayLocation] = useState(charge.location || 'Loading...');
+    const { t, locale } = useI18n();
+    const { provider: mapProvider } = useMapProvider();
+    const [displayLocation, setDisplayLocation] = useState(charge.location || t('charging.loadingLocation'));
 
     // Location Logic: Name -> Coordinates -> Reverse Geocode
     useEffect(() => {
+        let cancelled = false;
+
         // 1. Prefer existing name from v.p.location
         if (charge.location && charge.location.trim() !== '' && charge.location !== 'Unknown') {
             setDisplayLocation(charge.location);
             return;
         }
 
-        // 2. Fallback to Address via Reverse Geocoding
+        // 2. Fallback to Address via Reverse Geocoding, through the map provider
         if (charge.latitude && charge.longitude) {
-            const coordStr = `${charge.latitude.toFixed(4)}, ${charge.longitude.toFixed(4)}`;
-            if(displayLocation === 'Loading...') setDisplayLocation(coordStr);
-
-            fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${charge.latitude}&lon=${charge.longitude}&zoom=18&addressdetails=1`, {
-                headers: { 'User-Agent': 'OVMS-Mate/1.0' }
-            })
-            .then(res => res.json())
-            .then(json => {
-                if (json.address) {
-                    const { road, house_number } = json.address;
-                    if (road) {
-                        setDisplayLocation(`${road} ${house_number || ''}`);
-                    }
-                }
-            })
-            .catch(() => {});
+            setDisplayLocation(formatCoords(charge.latitude, charge.longitude));
+            if (mapProvider) {
+                void reverseGeocode(charge.latitude, charge.longitude, mapProvider).then((address) => {
+                    if (!cancelled && address) setDisplayLocation(address);
+                });
+            }
         } else {
-            setDisplayLocation('Unknown Location');
+            setDisplayLocation(t('charging.unknownLocation'));
         }
-    }, [charge.location, charge.latitude, charge.longitude]);
 
-    const formatTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        return () => {
+            cancelled = true;
+        };
+    }, [charge.location, charge.latitude, charge.longitude, mapProvider, t]);
+
+    const formatTime = (iso: string) => fmtTime(iso, locale);
 
     // Calculate individual cost and its peak/valley split
     const sessionCost = useMemo(() => calculateSessionCost(charge, config), [charge, config]);
@@ -254,9 +260,9 @@ const ChargeCard: React.FC<{ charge: ChargeSession; config: OvmsConfig; formatCu
         return charge.chartData.map((pt, index) => ({
             ...pt,
             relTime: index, 
-            displayTime: new Date(pt.timestamp).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})
+            displayTime: fmtTime(pt.timestamp, locale)
         }));
-    }, [charge.chartData]);
+    }, [charge.chartData, locale]);
 
     return (
         <div className="bg-slate-800 rounded-2xl p-6 border border-slate-700 shadow-xl relative overflow-hidden">
@@ -267,7 +273,7 @@ const ChargeCard: React.FC<{ charge: ChargeSession; config: OvmsConfig; formatCu
                  {displayLocation}
               </div>
               <div className="text-sm text-slate-400 mt-1">
-                {new Date(charge.date).toLocaleDateString()} &bull; {formatTime(charge.date)}
+                {fmtDate(charge.date, locale)} &bull; {formatTime(charge.date)}
               </div>
             </div>
             <div className="text-right">
@@ -299,7 +305,7 @@ const ChargeCard: React.FC<{ charge: ChargeSession; config: OvmsConfig; formatCu
                                 {payload[0].payload.displayTime}
                             </p>
                             <p className="text-green-400 font-bold text-lg">
-                                Power: {payload[0].value} kW
+                                {t('charging.power')}: {payload[0].value} kW
                             </p>
                           </div>
                         );
@@ -324,11 +330,11 @@ const ChargeCard: React.FC<{ charge: ChargeSession; config: OvmsConfig; formatCu
           <div className="flex justify-between items-center text-sm">
              <div className="flex gap-6">
                  <div>
-                    <span className="text-slate-500 font-bold block mb-0.5">Avg</span>
+                    <span className="text-slate-500 font-bold block mb-0.5">{t('charging.avg')}</span>
                     <span className="text-slate-300 font-mono text-lg">{charge.avgPower.toFixed(1)} kW</span>
                  </div>
                  <div>
-                    <span className="text-slate-500 font-bold block mb-0.5">Max</span>
+                    <span className="text-slate-500 font-bold block mb-0.5">{t('charging.max')}</span>
                     <span className="text-slate-300 font-mono text-lg">{charge.maxPower.toFixed(1)} kW</span>
                  </div>
              </div>
@@ -345,7 +351,7 @@ const ChargeCard: React.FC<{ charge: ChargeSession; config: OvmsConfig; formatCu
           {breakdown.length > 0 && (
             <div className="mt-4 pt-3 border-t border-slate-700/60">
               <div className="text-[0.625rem] text-slate-500 uppercase font-bold mb-2">
-                峰谷电价明细 · {config.timezone || 'Asia/Shanghai'}
+                {t('charging.breakdown')} · {config.timezone || 'Asia/Shanghai'}
               </div>
               <div className="flex flex-wrap gap-2">
                 {breakdown.map((b, i) => (

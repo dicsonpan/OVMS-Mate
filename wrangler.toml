@@ -12,7 +12,9 @@ directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 # API routes must reach the Worker; everything else falls through to assets.
-run_worker_first = ["/api/*"]
+# /_TMapService is the Tencent Location Service key proxy used by the zh-CN
+# map; without it here the SPA fallback would answer with index.html.
+run_worker_first = ["/api/*", "/_TMapService*"]
 
 # ---------------------------------------------------------------------------
 #  Data
@@ -126,6 +128,8 @@ MQTT_PUBLIC_TLS = "false"
 #    DATA_KEY             base64 32-byte AES-GCM key for encrypting MQTT
 #                         passwords and user-supplied AI API keys at rest
 #    INGEST_HMAC_KEY      shared secret used to authenticate the bridge
+#    TMAP_KEY             Tencent Location Service key for the zh-CN map,
+#                         injected by the /_TMapService proxy only
 # ---------------------------------------------------------------------------
 
 [observability]

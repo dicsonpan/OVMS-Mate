@@ -3,6 +3,11 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { DriveSession } from '../types';
 import { AreaChart, Area, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { fetchDrives } from '../services/dataService';
+import {
+  formatDate as fmtDate,
+  formatTime as fmtTime,
+  useI18n,
+} from '../services/i18n';
 
 interface DriveListProps {
   vehicleId: string;
@@ -14,6 +19,7 @@ const PAGE_SIZE = 50;
 const PATH_COUNT = 50;
 
 const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
+  const { t, locale } = useI18n();
   const getToday = () => new Date().toISOString().split('T')[0];
   const getFirstDayOfMonth = () => {
     const d = new Date();
@@ -56,7 +62,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
       setDrives(newDrives);
     } catch (err) {
       setDrives([]);
-      setError(err instanceof Error ? err.message : '加载行程失败');
+      setError(err instanceof Error ? err.message : t('drives.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -88,13 +94,9 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
     return `${h}:${m.toString().padStart(2, '0')}`;
   }
 
-  const formatTime = (isoString: string) => {
-    return new Date(isoString).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  };
+  const formatTime = (isoString: string) => fmtTime(isoString, locale);
 
-  const formatDate = (isoString: string) => {
-    return new Date(isoString).toLocaleDateString([], { month: '2-digit', day: '2-digit', year: 'numeric' });
-  };
+  const formatDate = (isoString: string) => fmtDate(isoString, locale);
 
   // Calculate Summaries based on ALL displayed drives
   const summary = useMemo(() => {
@@ -110,19 +112,19 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
       {/* SUMMARY HEADER */}
       <div className="grid grid-cols-3 gap-3">
          <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 shadow-lg flex flex-col items-center justify-center">
-             <div className="text-[0.625rem] text-slate-500 uppercase font-bold tracking-wider mb-1">Total Distance</div>
+             <div className="text-[0.625rem] text-slate-500 uppercase font-bold tracking-wider mb-1">{t('drives.totalDistance')}</div>
              <div className="text-2xl font-bold text-white tracking-tight">
                 {summary.distance.toFixed(1)} <span className="text-xs font-normal text-slate-400">km</span>
              </div>
          </div>
          <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 shadow-lg flex flex-col items-center justify-center">
-             <div className="text-[0.625rem] text-slate-500 uppercase font-bold tracking-wider mb-1">Total Duration</div>
+             <div className="text-[0.625rem] text-slate-500 uppercase font-bold tracking-wider mb-1">{t('drives.totalDuration')}</div>
              <div className="text-2xl font-bold text-white tracking-tight">
                 {formatDurationHHMM(summary.duration)} <span className="text-xs font-normal text-slate-400">h:m</span>
              </div>
          </div>
          <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 shadow-lg flex flex-col items-center justify-center">
-             <div className="text-[0.625rem] text-slate-500 uppercase font-bold tracking-wider mb-1">Total Energy</div>
+             <div className="text-[0.625rem] text-slate-500 uppercase font-bold tracking-wider mb-1">{t('drives.totalEnergy')}</div>
              <div className="text-2xl font-bold text-white tracking-tight">
                 {summary.energy.toFixed(1)} <span className="text-xs font-normal text-slate-400">kWh</span>
              </div>
@@ -132,10 +134,10 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
       {/* FILTER BAR */}
       <div className="bg-slate-900/50 p-3 rounded-xl border border-slate-800 flex flex-col gap-3">
          <div className="flex flex-wrap gap-2">
-            <button onClick={setThisMonth} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">本月</button>
-            <button onClick={() => setPreset(3)} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">近三月</button>
-            <button onClick={() => setPreset(6)} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">近半年</button>
-            <button onClick={() => setPreset(12)} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">近一年</button>
+            <button onClick={setThisMonth} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">{t('period.thisMonth')}</button>
+            <button onClick={() => setPreset(3)} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">{t('period.last3')}</button>
+            <button onClick={() => setPreset(6)} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">{t('period.last6')}</button>
+            <button onClick={() => setPreset(12)} className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">{t('period.last12')}</button>
          </div>
          <div className="flex gap-2 items-center justify-between">
              <div className="flex gap-2 items-center flex-1">
@@ -159,16 +161,16 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
                  onClick={handleFilter}
                  className="bg-blue-600 hover:bg-blue-500 text-white px-4 py-1.5 rounded-lg text-xs font-bold transition-colors"
              >
-                 Filter
+                 {t('drives.filter')}
              </button>
          </div>
       </div>
 
       <div className="flex justify-between items-end px-1">
-        <h3 className="text-xl font-bold text-white">Drives Log</h3>
+        <h3 className="text-xl font-bold text-white">{t('drives.title')}</h3>
         <span className="text-[0.625rem] text-slate-500 uppercase tracking-widest font-bold mb-1">
-            {drives.length} records loaded
-            {drives.length >= PAGE_SIZE ? ` (上限 ${PAGE_SIZE})` : ''}
+            {t('drives.loaded', { count: drives.length })}
+            {drives.length >= PAGE_SIZE ? ` ${t('drives.capped', { count: PAGE_SIZE })}` : ''}
         </span>
       </div>
 
@@ -179,12 +181,12 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
       )}
 
       {loading && (
-        <div className="text-center text-slate-500 py-8 text-sm">加载中…</div>
+        <div className="text-center text-slate-500 py-8 text-sm">{t('common.loading')}</div>
       )}
 
       {drives.length === 0 && !loading && !error && (
         <div className="bg-slate-800/50 border border-dashed border-slate-700 rounded-xl p-10 text-center text-slate-500 text-sm">
-          No drives found for this period.
+          {t('drives.empty')}
         </div>
       )}
 
@@ -198,7 +200,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
                 {formatDate(drive.startDate)}
               </div>
               <div className="text-lg text-slate-400 font-medium mt-1">
-                {formatTime(drive.startDate)} <span className="text-slate-600 mx-1">➜</span> {drive.endDate ? formatTime(drive.endDate) : 'On going'}
+                {formatTime(drive.startDate)} <span className="text-slate-600 mx-1">➜</span> {drive.endDate ? formatTime(drive.endDate) : t('drives.ongoing')}
               </div>
             </div>
 
@@ -221,7 +223,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
           <div className="grid grid-cols-3 gap-4 mb-8">
              {/* Distance */}
              <div className="bg-slate-900/40 rounded-xl p-4 border border-slate-700/50 flex flex-col justify-center">
-                <div className="text-[0.6875rem] text-slate-500 uppercase font-bold tracking-wider mb-1">Distance</div>
+                <div className="text-[0.6875rem] text-slate-500 uppercase font-bold tracking-wider mb-1">{t('drives.distance')}</div>
                 <div className="text-2xl font-bold text-white">
                   {drive.distance.toFixed(1)} <span className="text-sm font-normal text-slate-400">km</span>
                 </div>
@@ -229,7 +231,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
 
              {/* Duration */}
              <div className="bg-slate-900/40 rounded-xl p-4 border border-slate-700/50 flex flex-col justify-center">
-                <div className="text-[0.6875rem] text-slate-500 uppercase font-bold tracking-wider mb-1">Duration</div>
+                <div className="text-[0.6875rem] text-slate-500 uppercase font-bold tracking-wider mb-1">{t('drives.duration')}</div>
                 <div className="text-2xl font-bold text-white">
                   {Math.round(drive.duration)} <span className="text-sm font-normal text-slate-400">min</span>
                 </div>
@@ -237,7 +239,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
 
              {/* Energy */}
              <div className="bg-slate-900/40 rounded-xl p-4 border border-slate-700/50 flex flex-col justify-center">
-                <div className="text-[0.6875rem] text-slate-500 uppercase font-bold tracking-wider mb-1">Energy</div>
+                <div className="text-[0.6875rem] text-slate-500 uppercase font-bold tracking-wider mb-1">{t('drives.energy')}</div>
                 <div className="text-2xl font-bold text-white">
                   {drive.consumption.toFixed(2)} <span className="text-sm font-normal text-slate-400">kWh</span>
                 </div>
@@ -248,7 +250,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
           <div className="relative h-24 w-full mb-6 bg-slate-900/20 rounded-xl border border-slate-700/30 overflow-hidden">
              {/* Average Speed Overlay */}
             <div className="absolute top-3 left-4 z-10 bg-slate-900/80 px-2 py-1 rounded text-[0.625rem] text-slate-300 backdrop-blur-sm border border-slate-700">
-               Avg Speed: {(drive.distance / (drive.duration/60)).toFixed(1)} km/h
+               {t('drives.avgSpeed')}: {(drive.distance / (drive.duration/60)).toFixed(1)} km/h
             </div>
 
             {drive.path && drive.path.length > 2 ? (
@@ -264,7 +266,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
                     contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '8px' }}
                     itemStyle={{ color: '#fff', fontSize: '12px' }}
                     labelStyle={{ display: 'none' }}
-                    formatter={(val: number) => [`${val.toFixed(0)} km/h`, 'Speed']}
+                    formatter={(val: number) => [`${val.toFixed(0)} km/h`, t('drives.speed')]}
                   />
                   <XAxis dataKey="ts" hide />
                   <YAxis hide domain={[0, 'dataMax + 10']} />
@@ -281,7 +283,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
               </ResponsiveContainer>
             ) : (
               <div className="h-full flex items-center justify-center text-xs text-slate-600 italic">
-                Not enough chart data
+                {t('drives.noChart')}
               </div>
             )}
           </div>
@@ -295,7 +297,7 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
               <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 7m0 13V7" />
               </svg>
-              <span className="text-sm font-medium">View Route</span>
+              <span className="text-sm font-medium">{t('drives.viewRoute')}</span>
             </button>
 
           </div>

@@ -37,6 +37,13 @@ export interface Env {
   PASSWORD_PEPPER: string;
   DATA_KEY: string;
   INGEST_HMAC_KEY: string;
+  /**
+   * Tencent Location Service key, used only by the `/_TMapService` proxy so
+   * the browser SDK can render the zh-CN map without ever holding a key.
+   * Absent means the map is not configured; the SPA says so instead of
+   * showing a blank canvas.
+   */
+  TMAP_KEY?: string;
 }
 
 export interface SessionUser {

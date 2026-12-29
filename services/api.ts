@@ -13,6 +13,8 @@
  *    set a custom header without a preflight we never answer.
  */
 
+import { detectLocale, translate } from './i18n';
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -48,7 +50,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   if (!res.ok) {
     const body = (data ?? {}) as { error?: string; code?: string };
-    throw new ApiError(body.error || `请求失败（${res.status}）`, res.status, body.code);
+    // Server messages are still Chinese-only; only our own fallback is
+    // localised. Turning server errors into codes is a separate pass.
+    const fallback = translate(detectLocale(), 'common.requestFailed', { status: res.status });
+    throw new ApiError(body.error || fallback, res.status, body.code);
   }
   return data as T;
 }

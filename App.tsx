@@ -10,6 +10,9 @@
  * broker host reaches Cloudflare over a long, lossy path, so a socket that
  * silently stopped delivering would otherwise leave a frozen dashboard with no
  * indication anything was wrong.
+ *
+ * `I18nProvider` wraps everything so the locale (and with it the map provider)
+ * is resolved once, before the first render.
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -26,6 +29,7 @@ import SettingsPanel from './components/SettingsPanel';
 import FreshnessBanner from './components/FreshnessBanner';
 import BrandLogo from './components/BrandLogo';
 import { AuthProvider, useAuth } from './services/auth';
+import { I18nProvider, useI18n } from './services/i18n';
 import { api, openStream, type ChargingLocation, type Vehicle } from './services/api';
 import { fetchDrivePath, fetchLatestTelemetry } from './services/dataService';
 import { toTelemetryFromStream } from './services/adapters';
@@ -37,18 +41,21 @@ const TARIFF_STORAGE_KEY = 'ovmsmate:tariff';
 const POLL_INTERVAL_MS = 30_000;
 
 const App: React.FC = () => (
-  <AuthProvider>
-    <Root />
-  </AuthProvider>
+  <I18nProvider>
+    <AuthProvider>
+      <Root />
+    </AuthProvider>
+  </I18nProvider>
 );
 
 const Root: React.FC = () => {
   const { loading, user, role, beta } = useAuth();
+  const { t } = useI18n();
 
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-900 text-slate-500 flex items-center justify-center text-sm">
-        加载中…
+        {t('app.loading')}
       </div>
     );
   }
@@ -60,6 +67,7 @@ const Root: React.FC = () => {
 
 const Shell: React.FC = () => {
   const { role } = useAuth();
+  const { t } = useI18n();
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
@@ -87,9 +95,9 @@ const Shell: React.FC = () => {
         return res.vehicles[0]?.id ?? null;
       });
     } catch (err) {
-      setVehiclesError(err instanceof Error ? err.message : '无法读取车辆列表');
+      setVehiclesError(err instanceof Error ? err.message : t('app.vehiclesError'));
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadVehicles();
@@ -216,12 +224,12 @@ const Shell: React.FC = () => {
 
             {!selectedVehicle && !vehiclesError && (
               <div className="bg-slate-800 rounded-2xl p-6 border border-slate-700 text-center space-y-3">
-                <p className="text-sm text-slate-400">还没有车辆。</p>
+                <p className="text-sm text-slate-400">{t('app.noVehicles')}</p>
                 <button
                   onClick={() => setActiveTab('vehicles')}
                   className="bg-blue-600 hover:bg-blue-500 text-white font-bold px-4 py-2.5 rounded-lg text-sm"
                 >
-                  添加车辆
+                  {t('app.addVehicle')}
                 </button>
               </div>
             )}
@@ -237,7 +245,7 @@ const Shell: React.FC = () => {
                 }}
               >
                 <div className="absolute top-2 left-2 z-10 bg-slate-900/80 px-2 py-1 rounded text-xs font-bold text-white pointer-events-none">
-                  当前位置
+                  {t('app.currentLocation')}
                 </div>
                 <LiveMap telemetry={telemetry} />
                 <div className="absolute inset-0 bg-transparent cursor-pointer z-20" />
@@ -246,11 +254,11 @@ const Shell: React.FC = () => {
 
             {telemetry && telemetry.latitude === 0 && (
               <div className="bg-slate-800 rounded-xl p-4 border border-slate-700 text-center">
-                <p className="text-sm text-slate-400">暂无定位数据</p>
+                <p className="text-sm text-slate-400">{t('app.noPosition')}</p>
                 <p className="text-xs text-slate-500 mt-1">
                   {telemetry.gpsSats !== undefined
-                    ? `模块当前看不到卫星（${telemetry.gpsSats} 颗），无法给出位置`
-                    : '模块未上报 GPS 定位状态，无法给出位置'}
+                    ? t('app.noPositionSats', { count: telemetry.gpsSats })
+                    : t('app.noPositionUnknown')}
                 </p>
               </div>
             )}
@@ -264,12 +272,12 @@ const Shell: React.FC = () => {
               <LiveMap telemetry={telemetry} activeDrive={selectedDrive} />
             ) : (
               <div className="h-full flex flex-col items-center justify-center gap-2 text-slate-500 text-sm px-6 text-center">
-                <span>暂无位置数据</span>
+                <span>{t('app.noPositionData')}</span>
                 {telemetry && (
                   <span className="text-xs text-slate-600">
                     {telemetry.gpsSats !== undefined
-                      ? `模块当前看不到卫星（${telemetry.gpsSats} 颗）`
-                      : '模块未上报 GPS 定位状态'}
+                      ? t('app.noPositionSats', { count: telemetry.gpsSats })
+                      : t('app.noPositionUnknown')}
                   </span>
                 )}
               </div>
@@ -283,7 +291,9 @@ const Shell: React.FC = () => {
             {selectedId ? (
               <DriveList vehicleId={selectedId} onViewMap={handleViewDriveMap} />
             ) : (
-              <div className="text-center text-slate-500 py-10 text-sm">请先添加车辆</div>
+              <div className="text-center text-slate-500 py-10 text-sm">
+                {t('app.addVehicleFirst')}
+              </div>
             )}
           </div>
         );
@@ -294,7 +304,9 @@ const Shell: React.FC = () => {
             {selectedId ? (
               <ChargingStats vehicleId={selectedId} config={tariffConfig} />
             ) : (
-              <div className="text-center text-slate-500 py-10 text-sm">请先添加车辆</div>
+              <div className="text-center text-slate-500 py-10 text-sm">
+                {t('app.addVehicleFirst')}
+              </div>
             )}
           </div>
         );
@@ -302,7 +314,7 @@ const Shell: React.FC = () => {
       case 'vehicles':
         return (
           <div className="p-4 max-w-lg mx-auto pb-10">
-            <h2 className="text-2xl font-bold mb-4">车辆</h2>
+            <h2 className="text-2xl font-bold mb-4">{t('app.vehicles')}</h2>
             <VehiclePanel
               vehicles={vehicles}
               selectedId={selectedId}

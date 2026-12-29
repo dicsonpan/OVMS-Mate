@@ -14,6 +14,7 @@ import {
   type OvmsInstructions,
   type Vehicle,
 } from '../services/api';
+import { formatDateTime, useI18n } from '../services/i18n';
 
 interface Revealed {
   mqtt: MqttCredentials;
@@ -28,6 +29,7 @@ const CredentialCard: React.FC<{ revealed: Revealed; onDismiss: () => void }> = 
   revealed,
   onDismiss,
 }) => {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const { mqtt, ovmsConfig } = revealed;
 
@@ -36,41 +38,41 @@ const CredentialCard: React.FC<{ revealed: Revealed; onDismiss: () => void }> = 
       <div className="flex justify-between items-start gap-3">
         <h3 className="font-bold text-white">{revealed.heading}</h3>
         <button onClick={onDismiss} className="text-xs text-slate-500 hover:text-slate-300">
-          关闭
+          {t('common.close')}
         </button>
       </div>
 
       <dl className="grid grid-cols-2 gap-3 text-sm">
         <div>
-          <dt className="text-xs text-slate-500">服务器</dt>
+          <dt className="text-xs text-slate-500">{t('vehicles.server')}</dt>
           <dd className="font-mono text-white break-all">{mqtt.server}</dd>
         </div>
         <div>
-          <dt className="text-xs text-slate-500">端口 / TLS</dt>
+          <dt className="text-xs text-slate-500">{t('vehicles.portTls')}</dt>
           <dd className="font-mono text-white">
-            {mqtt.port} / {mqtt.tls ? 'TLS' : '明文'}
+            {mqtt.port} / {mqtt.tls ? 'TLS' : t('vehicles.plaintext')}
           </dd>
         </div>
         <div>
-          <dt className="text-xs text-slate-500">用户名</dt>
+          <dt className="text-xs text-slate-500">{t('vehicles.username')}</dt>
           <dd className="font-mono text-white break-all">{mqtt.username}</dd>
         </div>
         <div>
-          <dt className="text-xs text-slate-500">密码</dt>
+          <dt className="text-xs text-slate-500">{t('vehicles.password')}</dt>
           <dd className="font-mono text-amber-300 break-all">{mqtt.password}</dd>
         </div>
       </dl>
 
       {!mqtt.tls && (
         <div className="bg-amber-950/40 border border-amber-500/30 rounded-lg p-3 text-xs text-amber-200 leading-relaxed">
-          <strong className="block mb-1">内测期间使用明文连接</strong>
-          MQTT 密码在公网上是明文传输的。请不要复用你的其他密码，内测结束后我们会通知你轮换凭据。
+          <strong className="block mb-1">{t('vehicles.plaintextTitle')}</strong>
+          {t('vehicles.plaintextBody')}
         </div>
       )}
 
       <div>
         <div className="flex justify-between items-center mb-1">
-          <span className="text-xs text-slate-400">在 OVMS 模块控制台逐行执行：</span>
+          <span className="text-xs text-slate-400">{t('vehicles.runInConsole')}</span>
           <button
             onClick={() => {
               void navigator.clipboard?.writeText(ovmsConfig.command);
@@ -79,7 +81,7 @@ const CredentialCard: React.FC<{ revealed: Revealed; onDismiss: () => void }> = 
             }}
             className="text-xs text-blue-400 hover:text-blue-300"
           >
-            {copied ? '已复制' : '复制全部'}
+            {copied ? t('common.copied') : t('vehicles.copyAll')}
           </button>
         </div>
         <pre className="bg-slate-900 border border-slate-700 rounded-lg p-3 text-[0.6875rem] font-mono text-slate-200 overflow-x-auto whitespace-pre">
@@ -108,6 +110,7 @@ const VehiclePanel: React.FC<VehiclePanelProps> = ({
   onSelect,
   onChanged,
 }) => {
+  const { t, locale } = useI18n();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -123,12 +126,16 @@ const VehiclePanel: React.FC<VehiclePanelProps> = ({
     setError(null);
     try {
       const res = await api.vehicles.create({ name });
-      setRevealed({ mqtt: res.mqtt, ovmsConfig: res.ovmsConfig, heading: `已创建「${res.vehicle.name}」` });
+      setRevealed({
+        mqtt: res.mqtt,
+        ovmsConfig: res.ovmsConfig,
+        heading: t('vehicles.created', { name: res.vehicle.name }),
+      });
       setName('');
       await onChanged();
       onSelect(res.vehicle.id);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '创建失败');
+      setError(err instanceof ApiError ? err.message : t('vehicles.createFailed'));
     } finally {
       setBusy(false);
     }
@@ -139,10 +146,10 @@ const VehiclePanel: React.FC<VehiclePanelProps> = ({
     setError(null);
     try {
       const res = await api.vehicles.rotateCredentials(id);
-      setRevealed({ mqtt: res.mqtt, ovmsConfig: res.ovmsConfig, heading: '凭据已轮换，旧凭据已作废' });
+      setRevealed({ mqtt: res.mqtt, ovmsConfig: res.ovmsConfig, heading: t('vehicles.rotated') });
       await onChanged();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '轮换失败');
+      setError(err instanceof ApiError ? err.message : t('vehicles.rotateFailed'));
     } finally {
       setBusy(false);
     }
@@ -153,25 +160,25 @@ const VehiclePanel: React.FC<VehiclePanelProps> = ({
     setError(null);
     try {
       const res = await api.vehicles.revealCredentials(id, confirmPassword);
-      setRevealed({ mqtt: res.mqtt, ovmsConfig: res.ovmsConfig, heading: '当前凭据' });
+      setRevealed({ mqtt: res.mqtt, ovmsConfig: res.ovmsConfig, heading: t('vehicles.current') });
       setRevealFor(null);
       setConfirmPassword('');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '验证失败');
+      setError(err instanceof ApiError ? err.message : t('vehicles.verifyFailed'));
     } finally {
       setBusy(false);
     }
   };
 
   const remove = async (id: string) => {
-    if (!window.confirm('删除车辆会同时作废它的 MQTT 凭据，并停止接收数据。确定吗？')) return;
+    if (!window.confirm(t('vehicles.deleteConfirm'))) return;
     setBusy(true);
     setError(null);
     try {
       await api.vehicles.remove(id);
       await onChanged();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '删除失败');
+      setError(err instanceof ApiError ? err.message : t('vehicles.deleteFailed'));
     } finally {
       setBusy(false);
     }
@@ -188,9 +195,9 @@ const VehiclePanel: React.FC<VehiclePanelProps> = ({
       )}
 
       <div className="bg-slate-800 rounded-2xl p-5 border border-slate-700 space-y-3">
-        <h3 className="font-bold text-white">我的车辆</h3>
+        <h3 className="font-bold text-white">{t('vehicles.myVehicles')}</h3>
         {vehicles.length === 0 && (
-          <p className="text-sm text-slate-500">还没有车辆。添加一台后会生成模块连接凭据。</p>
+          <p className="text-sm text-slate-500">{t('vehicles.none')}</p>
         )}
         {vehicles.map((v) => (
           <div
@@ -204,9 +211,9 @@ const VehiclePanel: React.FC<VehiclePanelProps> = ({
             <button onClick={() => onSelect(v.id)} className="flex-1 text-left min-w-0">
               <div className="text-sm font-bold text-white truncate">{v.name}</div>
               <div className="text-[0.6875rem] text-slate-500 truncate">
-                {v.tenant_id ? `租户 ${v.tenant_id}` : '未分配凭据'}
-                {v.provisioned_at ? ' · 已开通' : v.tenant_id ? ' · 开通中' : ''}
-                {v.last_seen_at ? ` · 最近上报 ${new Date(v.last_seen_at).toLocaleString()}` : ''}
+                {v.tenant_id ? t('vehicles.tenant', { id: v.tenant_id }) : t('vehicles.noCredentials')}
+                {v.provisioned_at ? ` · ${t('vehicles.provisioned')}` : v.tenant_id ? ` · ${t('vehicles.provisioning')}` : ''}
+                {v.last_seen_at ? ` · ${t('vehicles.lastSeen', { time: formatDateTime(v.last_seen_at, locale) })}` : ''}
               </div>
             </button>
             <button
@@ -214,7 +221,7 @@ const VehiclePanel: React.FC<VehiclePanelProps> = ({
               disabled={busy}
               className="text-xs text-red-400 hover:text-red-300 disabled:opacity-50 shrink-0"
             >
-              删除
+              {t('common.delete')}
             </button>
           </div>
         ))}
@@ -222,40 +229,40 @@ const VehiclePanel: React.FC<VehiclePanelProps> = ({
 
       {selected && (
         <div className="bg-slate-800 rounded-2xl p-5 border border-slate-700 space-y-3">
-          <h3 className="font-bold text-white">「{selected.name}」的凭据</h3>
+          <h3 className="font-bold text-white">{t('vehicles.credentialsFor', { name: selected.name })}</h3>
           <div className="flex flex-wrap gap-2">
             <button
               onClick={() => setRevealFor(revealFor === selected.id ? null : selected.id)}
               disabled={busy}
               className="text-xs bg-slate-700 hover:bg-slate-600 text-white px-3 py-2 rounded-lg font-bold"
             >
-              查看凭据
+              {t('vehicles.reveal')}
             </button>
             <button
               onClick={() => void rotate(selected.id)}
               disabled={busy}
               className="text-xs bg-amber-600 hover:bg-amber-500 text-white px-3 py-2 rounded-lg font-bold"
             >
-              轮换凭据
+              {t('vehicles.rotate')}
             </button>
           </div>
 
           {revealFor === selected.id && (
             <div className="space-y-2 pt-2 border-t border-slate-700">
-              <label className="block text-xs text-slate-400">输入账号密码以确认身份</label>
+              <label className="block text-xs text-slate-400">{t('vehicles.confirmIdentity')}</label>
               <input
                 type="password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 className={inputClass}
-                placeholder="账号密码"
+                placeholder={t('vehicles.passwordPlaceholder')}
               />
               <button
                 onClick={() => void reveal(selected.id)}
                 disabled={busy || !confirmPassword}
                 className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-bold px-4 py-2 rounded-lg"
               >
-                确认查看
+                {t('vehicles.confirmShow')}
               </button>
             </div>
           )}
@@ -263,15 +270,15 @@ const VehiclePanel: React.FC<VehiclePanelProps> = ({
       )}
 
       <form onSubmit={create} className="bg-slate-800 rounded-2xl p-5 border border-slate-700 space-y-3">
-        <h3 className="font-bold text-white">添加车辆</h3>
+        <h3 className="font-bold text-white">{t('vehicles.addTitle')}</h3>
         <div>
-          <label className="block text-sm text-slate-300 mb-1">车辆名称</label>
+          <label className="block text-sm text-slate-300 mb-1">{t('vehicles.nameLabel')}</label>
           <input
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
             className={inputClass}
-            placeholder="例如 我的 i3"
+            placeholder={t('vehicles.namePlaceholder')}
           />
         </div>
         <button
@@ -279,7 +286,7 @@ const VehiclePanel: React.FC<VehiclePanelProps> = ({
           disabled={busy || !name}
           className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold py-3 rounded-lg transition-colors shadow-lg"
         >
-          {busy ? '处理中…' : '创建并生成凭据'}
+          {busy ? t('common.busy') : t('vehicles.create')}
         </button>
       </form>
     </div>

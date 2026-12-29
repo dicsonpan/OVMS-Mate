@@ -10,8 +10,10 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, type AdminUser, type BetaApplication } from '../services/api';
+import { formatDateTime, useI18n } from '../services/i18n';
 
 const CopyableLink: React.FC<{ link: string; label: string }> = ({ link, label }) => {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   return (
     <div className="bg-slate-900/70 border border-slate-700 rounded-lg p-3 space-y-2">
@@ -25,13 +27,14 @@ const CopyableLink: React.FC<{ link: string; label: string }> = ({ link, label }
         }}
         className="text-xs bg-blue-600 hover:bg-blue-500 text-white px-3 py-1.5 rounded font-bold"
       >
-        {copied ? '已复制' : '复制链接'}
+        {copied ? t('common.copied') : t('admin.copyLink')}
       </button>
     </div>
   );
 };
 
 const AdminPanel: React.FC = () => {
+  const { t, locale } = useI18n();
   const [tab, setTab] = useState<'queue' | 'users'>('queue');
   const [applications, setApplications] = useState<BetaApplication[]>([]);
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -53,11 +56,11 @@ const AdminPanel: React.FC = () => {
         setUsers(res.users);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '加载失败');
+      setError(err instanceof ApiError ? err.message : t('admin.loadFailed'));
     } finally {
       setLoading(false);
     }
-  }, [tab]);
+  }, [tab, t]);
 
   useEffect(() => {
     void load();
@@ -73,7 +76,7 @@ const AdminPanel: React.FC = () => {
       }
       await load();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '操作失败');
+      setError(err instanceof ApiError ? err.message : t('admin.actionFailed'));
     } finally {
       setBusyId(null);
     }
@@ -86,7 +89,7 @@ const AdminPanel: React.FC = () => {
       const res = await api.admin.verifyLink(userId);
       setLinks((prev) => ({ ...prev, [userId]: { link: res.verifyLink, email: res.email } }));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '生成失败');
+      setError(err instanceof ApiError ? err.message : t('admin.generateFailed'));
     } finally {
       setBusyId(null);
     }
@@ -95,9 +98,9 @@ const AdminPanel: React.FC = () => {
   return (
     <div className="p-4 max-w-2xl mx-auto space-y-4 pb-10">
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">内测审核</h2>
+        <h2 className="text-2xl font-bold">{t('admin.title')}</h2>
         <button onClick={() => void load()} className="text-xs text-slate-400 hover:text-white">
-          刷新
+          {t('common.refresh')}
         </button>
       </div>
 
@@ -108,7 +111,7 @@ const AdminPanel: React.FC = () => {
             tab === 'queue' ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-400'
           }`}
         >
-          待审申请
+          {t('admin.queue')}
         </button>
         <button
           onClick={() => setTab('users')}
@@ -116,7 +119,7 @@ const AdminPanel: React.FC = () => {
             tab === 'users' ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-400'
           }`}
         >
-          全部用户
+          {t('admin.users')}
         </button>
       </div>
 
@@ -126,11 +129,11 @@ const AdminPanel: React.FC = () => {
         </div>
       )}
 
-      {loading && <div className="text-center text-slate-500 py-8 text-sm">加载中…</div>}
+      {loading && <div className="text-center text-slate-500 py-8 text-sm">{t('common.loading')}</div>}
 
       {!loading && tab === 'queue' && applications.length === 0 && (
         <div className="bg-slate-800/50 border border-dashed border-slate-700 rounded-xl p-10 text-center text-slate-500 text-sm">
-          没有待审申请。
+          {t('admin.emptyQueue')}
         </div>
       )}
 
@@ -145,32 +148,32 @@ const AdminPanel: React.FC = () => {
               <div>
                 <div className="font-bold text-white">{app.user_email}</div>
                 <div className="text-xs text-slate-500">
-                  提交于 {new Date(app.created_at).toLocaleString()}
+                  {t('admin.submittedAt', { time: formatDateTime(app.created_at, locale) })}
                 </div>
               </div>
               {!app.email_verified_at && (
                 <span className="text-[0.625rem] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-full font-bold shrink-0">
-                  邮箱未验证
+                  {t('admin.emailUnverified')}
                 </span>
               )}
             </div>
 
             <dl className="text-sm text-slate-300 space-y-1">
               <div>
-                <span className="text-slate-500">车型：</span>
+                <span className="text-slate-500">{t('beta.model')}：</span>
                 {app.vehicle_model}
               </div>
               <div>
-                <span className="text-slate-500">模块：</span>
+                <span className="text-slate-500">{t('beta.module')}：</span>
                 {app.ovms_module}
               </div>
               <div>
-                <span className="text-slate-500">联系方式：</span>
+                <span className="text-slate-500">{t('beta.contact')}：</span>
                 {app.contact}
               </div>
               {app.note && (
                 <div>
-                  <span className="text-slate-500">备注：</span>
+                  <span className="text-slate-500">{t('beta.note')}：</span>
                   {app.note}
                 </div>
               )}
@@ -179,7 +182,7 @@ const AdminPanel: React.FC = () => {
             <input
               value={notes[app.id] ?? ''}
               onChange={(e) => setNotes((prev) => ({ ...prev, [app.id]: e.target.value }))}
-              placeholder="审核意见（拒绝时会展示给申请人）"
+              placeholder={t('admin.notePlaceholder')}
               className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-sm text-white placeholder-slate-600 outline-none focus:border-blue-500"
             />
 
@@ -189,21 +192,21 @@ const AdminPanel: React.FC = () => {
                 onClick={() => void decide(app.id, 'approved')}
                 className="flex-1 bg-green-600 hover:bg-green-500 disabled:opacity-50 text-white font-bold py-2.5 rounded-lg text-sm"
               >
-                通过
+                {t('admin.approve')}
               </button>
               <button
                 disabled={busyId === app.id}
                 onClick={() => void decide(app.id, 'rejected')}
                 className="flex-1 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white font-bold py-2.5 rounded-lg text-sm"
               >
-                拒绝
+                {t('admin.reject')}
               </button>
             </div>
 
             {links[app.id] && (
               <CopyableLink
                 link={links[app.id].link}
-                label={`已通过。把这个链接发给 ${links[app.id].email}，对方点击后即可完成验证并登录：`}
+                label={t('admin.approvedLink', { email: links[app.id].email })}
               />
             )}
           </div>
@@ -219,8 +222,9 @@ const AdminPanel: React.FC = () => {
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-bold text-white truncate">{u.email}</div>
                 <div className="text-[0.6875rem] text-slate-500">
-                  {u.email_verified_at ? '已验证' : '未验证'} · 车辆 {u.vehicles} 台 · 内测{' '}
-                  {u.beta_status ?? '未申请'}
+                  {u.email_verified_at ? t('admin.verified') : t('admin.notVerified')} ·{' '}
+                  {t('admin.vehicleCount', { count: u.vehicles })} ·{' '}
+                  {t('admin.betaStatus', { status: u.beta_status ?? t('admin.notApplied') })}
                 </div>
               </div>
               {!u.email_verified_at && (
@@ -229,7 +233,7 @@ const AdminPanel: React.FC = () => {
                   onClick={() => void issueLink(u.id)}
                   className="text-xs bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white px-3 py-2 rounded-lg font-bold shrink-0"
                 >
-                  生成验证链接
+                  {t('admin.issueLink')}
                 </button>
               )}
             </div>
@@ -240,7 +244,7 @@ const AdminPanel: React.FC = () => {
                 <CopyableLink
                   key={`link-${u.id}`}
                   link={links[u.id].link}
-                  label={`发给 ${links[u.id].email} 的验证链接：`}
+                  label={t('admin.verifyLinkFor', { email: links[u.id].email })}
                 />
               ),
           )}

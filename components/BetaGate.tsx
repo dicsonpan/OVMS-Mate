@@ -16,13 +16,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, type BetaApplication } from '../services/api';
 import { useAuth } from '../services/auth';
+import { useI18n } from '../services/i18n';
 import BrandLogo from './BrandLogo';
+import LanguageSwitch from './LanguageSwitch';
 
 const inputClass =
   'w-full bg-slate-900 border border-slate-700 rounded-lg p-3 text-white placeholder-slate-600 focus:ring-2 focus:ring-blue-500 outline-none transition-all';
 
 const BetaGate: React.FC = () => {
   const { user, beta, emailAvailable, refresh, signOut } = useAuth();
+  const { t } = useI18n();
   const [application, setApplication] = useState<BetaApplication | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -45,11 +48,11 @@ const BetaGate: React.FC = () => {
         setNote(res.application.note ?? '');
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '无法读取申请状态');
+      setError(err instanceof ApiError ? err.message : t('beta.loadFailed'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load();
@@ -62,11 +65,11 @@ const BetaGate: React.FC = () => {
     setNotice(null);
     try {
       await api.beta.apply({ vehicleModel, ovmsModule, contact, note: note || undefined });
-      setNotice('申请已提交，管理员审核后会通知你。');
+      setNotice(t('beta.submitted'));
       await load();
       await refresh();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '提交失败，请稍后再试');
+      setError(err instanceof ApiError ? err.message : t('beta.submitFailed'));
     } finally {
       setBusy(false);
     }
@@ -81,25 +84,26 @@ const BetaGate: React.FC = () => {
           <div>
             <h1 className="flex items-center gap-2">
               <BrandLogo size="sm" />
-              <span className="text-sm text-slate-400 font-medium">内测</span>
+              <span className="text-sm text-slate-400 font-medium">{t('beta.badge')}</span>
             </h1>
             <p className="text-sm text-slate-400 mt-1">{user?.email}</p>
           </div>
-          <button
-            onClick={() => void signOut()}
-            className="text-xs text-slate-500 hover:text-slate-300 shrink-0"
-          >
-            退出登录
-          </button>
+          <div className="flex flex-col items-end gap-2 shrink-0">
+            <button
+              onClick={() => void signOut()}
+              className="text-xs text-slate-500 hover:text-slate-300"
+            >
+              {t('beta.signOut')}
+            </button>
+            <LanguageSwitch />
+          </div>
         </div>
 
         {unverified && (
           <div className="bg-amber-950/40 border border-amber-500/30 rounded-xl p-4 text-sm text-amber-200 space-y-2">
-            <strong className="block">邮箱尚未验证</strong>
+            <strong className="block">{t('beta.unverifiedTitle')}</strong>
             <p className="text-xs leading-relaxed">
-              {emailAvailable
-                ? '请先点击验证邮件里的链接。验证之后才能查看数据。'
-                : '邮件服务尚未就绪，你不会收到验证邮件。请把账号邮箱发给管理员，由管理员生成验证链接给你。'}
+              {emailAvailable ? t('beta.unverifiedMail') : t('beta.unverifiedNoMail')}
             </p>
           </div>
         )}
@@ -108,24 +112,24 @@ const BetaGate: React.FC = () => {
           <div className="bg-slate-800 rounded-2xl p-6 border border-slate-700 space-y-3">
             <div className="flex items-center gap-2">
               <span className="h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse" />
-              <h2 className="font-bold">申请审核中</h2>
+              <h2 className="font-bold">{t('beta.pendingTitle')}</h2>
             </div>
             <p className="text-sm text-slate-400 leading-relaxed">
-              管理员审核通过后，你就可以添加车辆并拿到 OVMS 模块的连接凭据。
+              {t('beta.pendingBody')}
             </p>
             {application && (
               <dl className="text-xs text-slate-400 space-y-1 pt-2 border-t border-slate-700">
-                <div>车型：{application.vehicle_model}</div>
-                <div>模块：{application.ovms_module}</div>
-                <div>联系方式：{application.contact}</div>
-                {application.note && <div>备注：{application.note}</div>}
+                <div>{t('beta.model')}：{application.vehicle_model}</div>
+                <div>{t('beta.module')}：{application.ovms_module}</div>
+                <div>{t('beta.contact')}：{application.contact}</div>
+                {application.note && <div>{t('beta.note')}：{application.note}</div>}
               </dl>
             )}
             <button
               onClick={() => void load()}
               className="text-xs text-blue-400 hover:text-blue-300"
             >
-              刷新状态
+              {t('beta.refreshStatus')}
             </button>
           </div>
         )}
@@ -136,63 +140,63 @@ const BetaGate: React.FC = () => {
             className="bg-slate-800 rounded-2xl p-6 border border-slate-700 shadow-xl space-y-4"
           >
             <h2 className="text-lg font-bold">
-              {beta === 'rejected' ? '重新申请内测' : '申请加入内测'}
+              {beta === 'rejected' ? t('beta.reapplyTitle') : t('beta.applyTitle')}
             </h2>
 
             {beta === 'rejected' && application?.review_note && (
               <div className="bg-red-950/40 border border-red-500/30 rounded-lg p-3 text-xs text-red-200">
-                上次未通过：{application.review_note}
+                {t('beta.rejectedNote', { note: application.review_note })}
               </div>
             )}
 
             <p className="text-xs text-slate-400 leading-relaxed">
-              内测期间需要人工确认车型与模块，因为发放的 MQTT 凭据会连到我们自建的服务器。
+              {t('beta.why')}
             </p>
 
             <div>
-              <label className="block text-sm text-slate-300 mb-1">车型</label>
+              <label className="block text-sm text-slate-300 mb-1">{t('beta.model')}</label>
               <input
                 required
                 value={vehicleModel}
                 onChange={(e) => setVehicleModel(e.target.value)}
                 className={inputClass}
-                placeholder="例如 BMW i3 2017"
+                placeholder={t('beta.modelPlaceholder')}
               />
             </div>
 
             <div>
-              <label className="block text-sm text-slate-300 mb-1">OVMS 模块与固件版本</label>
+              <label className="block text-sm text-slate-300 mb-1">{t('beta.moduleLabel')}</label>
               <input
                 required
                 value={ovmsModule}
                 onChange={(e) => setOvmsModule(e.target.value)}
                 className={inputClass}
-                placeholder="例如 OVMS v3 / 3.3.006"
+                placeholder={t('beta.modulePlaceholder')}
               />
               <p className="text-[0.6875rem] text-slate-500 mt-1">
-                可以在模块控制台的 Status 页面看到版本号。
+                {t('beta.moduleHint')}
               </p>
             </div>
 
             <div>
-              <label className="block text-sm text-slate-300 mb-1">联系方式</label>
+              <label className="block text-sm text-slate-300 mb-1">{t('beta.contact')}</label>
               <input
                 required
                 value={contact}
                 onChange={(e) => setContact(e.target.value)}
                 className={inputClass}
-                placeholder="微信号 / 手机号 / 邮箱"
+                placeholder={t('beta.contactPlaceholder')}
               />
             </div>
 
             <div>
-              <label className="block text-sm text-slate-300 mb-1">补充说明（可选）</label>
+              <label className="block text-sm text-slate-300 mb-1">{t('beta.noteLabel')}</label>
               <textarea
                 rows={3}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 className={inputClass}
-                placeholder="例如常停在地下车库、想用行程统计"
+                placeholder={t('beta.notePlaceholder')}
               />
             </div>
 
@@ -212,7 +216,7 @@ const BetaGate: React.FC = () => {
               disabled={busy || loading}
               className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold py-3 rounded-lg transition-colors shadow-lg"
             >
-              {busy ? '提交中…' : beta === 'rejected' ? '重新提交' : '提交申请'}
+              {busy ? t('beta.submitting') : beta === 'rejected' ? t('beta.resubmit') : t('beta.submit')}
             </button>
           </form>
         )}
