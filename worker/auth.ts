@@ -60,7 +60,23 @@ interface SessionRow {
   email_verified_at: string | null;
   expires_at: string;
   revoked_at: string | null;
+  last_seen_at: string | null;
 }
+
+/**
+ * How stale `sessions.last_seen_at` may get before it is refreshed again.
+ *
+ * This used to be rewritten on *every* authenticated request. The SPA polls
+ * every 30 s, so a couple of open tabs plus ordinary browsing spent thousands
+ * of D1 row writes a day on a column that nothing reads -- `last_seen_at` has
+ * no reader anywhere in the Worker or the SPA, it is write-only. 15 minutes
+ * costs nothing and still keeps the column meaningful as a diagnostic.
+ *
+ * The throttle is deliberately stateless: it reads the value already fetched
+ * by the session lookup rather than keeping an in-memory map, so it stays
+ * correct across isolates and after an eviction.
+ */
+const SESSION_LAST_SEEN_THROTTLE_MS = 15 * 60_000;
 
 // ---------------------------------------------------------------------------
 //  Password hashing via Durable Object
@@ -124,7 +140,7 @@ export async function getSession(request: Request, env: Env): Promise<SessionUse
 
   const tokenHash = await sha256Hex(raw);
   const row = await env.DB.prepare(
-    `SELECT s.id, s.user_id, s.expires_at, s.revoked_at,
+    `SELECT s.id, s.user_id, s.expires_at, s.revoked_at, s.last_seen_at,
             u.email, u.email_verified_at, u.status
        FROM sessions s
        JOIN users u ON u.id = s.user_id
@@ -139,11 +155,17 @@ export async function getSession(request: Request, env: Env): Promise<SessionUse
   if (row.status !== 'active') return null;
   if (new Date(row.expires_at).getTime() <= Date.now()) return null;
 
-  // Best-effort rolling refresh; never block the request on it.
-  env.DB.prepare(`UPDATE sessions SET last_seen_at = ?1 WHERE id = ?2`)
-    .bind(nowIso(), row.id)
-    .run()
-    .catch(() => undefined);
+  // Best-effort rolling refresh; never block the request on it. Skipped
+  // entirely while the stored value is fresh, so a polling tab costs no D1
+  // write at all for most requests (see SESSION_LAST_SEEN_THROTTLE_MS).
+  const now = Date.now();
+  const seenMs = row.last_seen_at ? Date.parse(row.last_seen_at) : NaN;
+  if (!Number.isFinite(seenMs) || now - seenMs >= SESSION_LAST_SEEN_THROTTLE_MS) {
+    env.DB.prepare(`UPDATE sessions SET last_seen_at = ?1 WHERE id = ?2`)
+      .bind(new Date(now).toISOString(), row.id)
+      .run()
+      .catch(() => undefined);
+  }
 
   return { id: row.user_id, email: row.email, emailVerifiedAt: row.email_verified_at };
 }

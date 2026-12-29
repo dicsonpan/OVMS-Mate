@@ -21,6 +21,17 @@ const MAX_BATCHES = 200;
 const MAX_METRICS_PER_BATCH = 500;
 const TIMESTAMP_WINDOW_S = 300;
 
+/**
+ * How stale `vehicle_credentials.last_seen_at` may get before it is refreshed.
+ *
+ * This used to be rewritten on every ingest request. The bridge flushes every
+ * second and the module publishes every couple of seconds, so one vehicle cost
+ * tens of thousands of D1 row writes a day -- most of the Free-plan 100k daily
+ * budget, spent on a timestamp the vehicle panel renders at minute resolution.
+ * A minute is well below what that panel can show.
+ */
+const LAST_SEEN_THROTTLE_MS = 60_000;
+
 async function authenticateBridge(request: Request, env: Env, body: string): Promise<boolean> {
   const tsHeader = request.headers.get('X-OVMSMate-Timestamp');
   const sigHeader = request.headers.get('X-OVMSMate-Signature');
@@ -73,13 +84,18 @@ export async function handleIngest(request: Request, env: Env): Promise<Response
 
   const placeholders = tenants.map((_, i) => `?${i + 1}`).join(',');
   const creds = await env.DB.prepare(
-    `SELECT c.tenant_id, c.vehicle_id, v.user_id
+    `SELECT c.tenant_id, c.vehicle_id, c.last_seen_at, v.user_id
        FROM vehicle_credentials c
        JOIN vehicles v ON v.id = c.vehicle_id
       WHERE c.tenant_id IN (${placeholders}) AND c.revoked_at IS NULL`,
   )
     .bind(...tenants)
-    .all<{ tenant_id: string; vehicle_id: string; user_id: string }>();
+    .all<{
+      tenant_id: string;
+      vehicle_id: string;
+      last_seen_at: string | null;
+      user_id: string;
+    }>();
 
   const byTenant = new Map(creds.results.map((c) => [c.tenant_id, c]));
 
@@ -135,13 +151,22 @@ export async function handleIngest(request: Request, env: Env): Promise<Response
     }
 
     // Best-effort liveness bookkeeping; must not block ingest.
+    //
+    // Throttled per tenant (see LAST_SEEN_THROTTLE_MS). The throttle reads the
+    // value already fetched above rather than keeping an in-memory map, so it
+    // stays correct across isolates. The `accepted + duplicates === 1` guard is
+    // pre-existing: in a request carrying several tenants only the first one
+    // is ever refreshed.
     if (accepted + duplicates === 1) {
-      env.DB.prepare(
-        `UPDATE vehicle_credentials SET last_seen_at = ?1, last_ip = ?2 WHERE tenant_id = ?3`,
-      )
-        .bind(nowIso(), request.headers.get('CF-Connecting-IP') ?? null, batch.tenant)
-        .run()
-        .catch(() => undefined);
+      const seenMs = cred.last_seen_at ? Date.parse(cred.last_seen_at) : NaN;
+      if (!Number.isFinite(seenMs) || Date.now() - seenMs >= LAST_SEEN_THROTTLE_MS) {
+        env.DB.prepare(
+          `UPDATE vehicle_credentials SET last_seen_at = ?1, last_ip = ?2 WHERE tenant_id = ?3`,
+        )
+          .bind(nowIso(), request.headers.get('CF-Connecting-IP') ?? null, batch.tenant)
+          .run()
+          .catch(() => undefined);
+      }
     }
   }
 

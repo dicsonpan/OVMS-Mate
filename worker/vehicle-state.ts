@@ -15,7 +15,7 @@
  */
 
 import { DurableObject } from 'cloudflare:workers';
-import { buildSnapshot, freshness } from './metrics';
+import { buildSnapshot, freshness, isLive } from './metrics';
 import { deriveStatus } from './status';
 import { computeChargeCost } from './cost';
 import {
@@ -54,6 +54,28 @@ interface PendingWrite {
   result: ReturnType<typeof step>;
 }
 
+/**
+ * Everything this object persists, in one key.
+ *
+ * `ctx.storage.put({a, b, c})` is billed as if each key had been written
+ * individually, so the old seven-key put cost seven rows. One key costs one.
+ *
+ * The raw archive is deliberately absent. At 2000 rows it outgrew the 2 MB
+ * per-key limit, and it is the only piece that is cheap to lose: the same
+ * samples are in `telemetry_samples` at lower resolution, and it is written
+ * to R2 every `ARCHIVE_FLUSH_ROWS` rows anyway.
+ */
+interface PersistedState {
+  meta: Meta | null;
+  raw: Record<string, string>;
+  trip: TripState;
+  bucket: MinuteBucket | null;
+  gate: WriteGate;
+  pending: PendingWrite[];
+}
+
+const STATE_KEY = 'state';
+
 /** Only batches that change the drive/charge state need retrying. */
 function hasStateEvents(r: ReturnType<typeof step>): boolean {
   return Boolean(
@@ -62,9 +84,54 @@ function hasStateEvents(r: ReturnType<typeof step>): boolean {
   );
 }
 
+/** A drive or charge beginning or ending: a handful a day, always worth a write. */
+function isSessionBoundary(r: ReturnType<typeof step>): boolean {
+  return Boolean(r.startedDrive || r.finishedDrive || r.startedCharge || r.finishedCharge);
+}
+
 const MAX_PENDING = 20;
 
-const ARCHIVE_FLUSH_ROWS = 2000;
+/**
+ * R2 archive batching. Small on purpose: the rows live in memory only, so this
+ * bounds how much can be lost if the object is evicted between flushes.
+ */
+const ARCHIVE_FLUSH_ROWS = 200;
+
+/**
+ * How often this object's own state is written back to its storage.
+ *
+ * This is the number that decides whether the account survives a day. The
+ * Workers Free plan allows 100,000 rows written per day across the whole
+ * account, and persisting seven keys on every batch -- as this used to --
+ * costs a single vehicle 300k-1.8M rows a day. Once that quota is gone every
+ * ingest fails with "Exceeded allowed rows read or written in Durable Objects
+ * free tier", the bridge retries forever, and its queue overflows and drops
+ * telemetry.
+ *
+ * A parked car needs almost none of this. With the car locked the module
+ * cannot read anything new from the OBD gateway for around half an hour, so
+ * the batches it sends in between carry no information at all -- they only
+ * prove that the module is still connected. Writing storage on those is pure
+ * waste. A car that is actually awake and talking to the module still gets the
+ * short interval, so an open drive or charge keeps its accumulated state.
+ */
+const LIVE_PERSIST_MS = 10_000;
+const IDLE_PERSIST_MS = 5 * 60_000;
+
+/** Same reasoning for the R2 archive: an idle car sends hundreds of identical deltas an hour. */
+const IDLE_ARCHIVE_MS = 5 * 60_000;
+
+/**
+ * A parked car's heartbeat row into `telemetry_samples`. The module refreshes
+ * what it can read from a sleeping car roughly every half hour, so a
+ * "nothing changed" sample every five minutes records six identical rows per
+ * real observation. A change is still written immediately either way -- this
+ * only governs how often we record that we were alive.
+ */
+const IDLE_SAMPLE_HEARTBEAT_MS = 30 * 60_000;
+
+/** Alarm cadence: flush a quiet car's pending minute bucket and raw archive. */
+const ALARM_INTERVAL_MS = 300_000;
 
 /**
  * Write-elision thresholds.
@@ -86,9 +153,28 @@ const LATEST_HEARTBEAT_MS = 60_000; // the dashboard's hot row refreshes at leas
  * How coarsely each stored field is quantised when deciding "did this change?".
  *
  * Quantisation rather than exact comparison is the point: a parked i3 keeps
- * publishing a 12 V rail that wobbles between 12.67 and 12.75, so exact
- * equality would still produce a row every two seconds. The steps are chosen
- * to be below what any chart or badge can show.
+ * publishing values that wobble in the last digit, so exact equality would
+ * still produce a row every two seconds. The steps are chosen to be below what
+ * any chart or badge can show.
+ *
+ * Two fields are deliberately absent, both for the same reason -- their noise
+ * is larger than any step that would still be meaningful:
+ *
+ *  * `elevationM`. Measured on the live car, a parked i3's GNSS altitude wanders
+ *    across a 14 m span (6.5 to 20.5 m) while nothing about the car changes.
+ *    A 2 m step put that in eight buckets and flipped between them on almost
+ *    every batch, which defeated the whole mechanism: 65 rows in ten minutes
+ *    for a car that was asleep. No coarser step fixes it either -- a 25 m step
+ *    still straddles the observed range. Altitude is simply not a signal worth
+ *    gating a write on. `step()` still integrates elevation gain and loss at
+ *    full precision, so drive summaries are unaffected, and while the car is
+ *    moving the odometer and coordinates already earn a row on every batch.
+ *
+ *  * `voltage12v`. The 12 V rail does wobble (12.67 to 12.75), but
+ *    `telemetry_samples` has no `voltage_12v` column at all -- only
+ *    `telemetry_latest` stores it, and `latestKey` still watches it there. In
+ *    this fingerprint it could only ever cause a write for a value that is not
+ *    stored.
  */
 const QUANTUM: Record<string, number> = {
   soc: 0.5,
@@ -102,12 +188,10 @@ const QUANTUM: Record<string, number> = {
   tempBattery: 0.5,
   tempAmbient: 0.5,
   tempCabin: 0.5,
-  voltage12v: 0.2,
   chargePowerKw: 0.05,
   pilotA: 0.5,
   lat: 0.0001,
   lng: 0.0001,
-  elevationM: 2,
 };
 
 /**
@@ -118,6 +202,9 @@ const QUANTUM: Record<string, number> = {
  * state machine's input: `step()` still sees every batch, so drive and charge
  * detection, power integration and the minute aggregates are unaffected. Only
  * storage is thinned.
+ *
+ * Every entry here must be a column of `telemetry_samples`; see `QUANTUM` for
+ * the two that are deliberately left out and why.
  */
 function sampleKey(s: Snapshot, pilotA: number | null): string {
   const q = (v: number | null, field: string): string => {
@@ -140,12 +227,10 @@ function sampleKey(s: Snapshot, pilotA: number | null): string {
     q(s.tempBattery, 'tempBattery'),
     q(s.tempAmbient, 'tempAmbient'),
     q(s.tempCabin, 'tempCabin'),
-    q(s.voltage12v, 'voltage12v'),
     q(s.chargePowerKw, 'chargePowerKw'),
     q(pilotA, 'pilotA'),
     q(s.lat, 'lat'),
     q(s.lng, 'lng'),
-    q(s.elevationM, 'elevationM'),
   ].join('|');
 }
 
@@ -153,6 +238,17 @@ function sampleKey(s: Snapshot, pilotA: number | null): string {
  * A fingerprint for the dashboard's hot row. Coarser than `sampleKey` on
  * purpose: `telemetry_latest` is a single upserted row read by the status card,
  * so it only needs to move when something a user could notice has moved.
+ *
+ * `voltage12v` is deliberately at whole volts rather than tenths. The live car
+ * idles at 12.74 V and its rail wobbles between roughly 12.67 and 12.75, so one
+ * decimal put the rounding boundary at 12.75 -- exactly where the rail sits.
+ * `latestKey` flipped on most batches and the hot row was rewritten nearly
+ * every time, which is ~28,000 pointless upserts a day for a 0.05 V wobble no
+ * one can see. At whole volts the boundary is at 12.5/13.5, well clear of it.
+ *
+ * This does not cost any precision on the dashboard: `/latest` is served from
+ * this object's in-memory snapshot, and `telemetry_latest` is only the fallback
+ * for when that is unavailable.
  */
 function latestKey(s: Snapshot): string {
   const r = (v: number | null, d: number): string => (v === null ? '~' : v.toFixed(d));
@@ -183,7 +279,7 @@ function latestKey(s: Snapshot): string {
     r(s.tempBattery, 0),
     r(s.tempAmbient, 0),
     r(s.tempCabin, 0),
-    r(s.voltage12v, 1),
+    r(s.voltage12v, 0),
     r(s.chargePowerKw, 1),
     r(s.lat, 4),
     r(s.lng, 4),
@@ -210,38 +306,94 @@ export class VehicleState extends DurableObject<Env> {
    */
   private pending: PendingWrite[] = [];
 
+  /**
+   * In-memory only, so they cost nothing to keep: when storage was last
+   * written, when the R2 archive was last appended to, and the fingerprint of
+   * the last frame pushed to browsers.
+   */
+  private loaded = false;
+  private lastPersistMs = 0;
+  private lastArchiveMs = 0;
+  private lastBroadcastKey: string | null = null;
+
   private async load(): Promise<void> {
-    if (this.meta) return;
-    const [meta, raw, trip, bucket, archive, gate, pending] = await Promise.all([
-      this.ctx.storage.get<Meta>('meta'),
-      this.ctx.storage.get<Record<string, string>>('raw'),
-      this.ctx.storage.get<TripState>('trip'),
-      this.ctx.storage.get<MinuteBucket>('bucket'),
-      this.ctx.storage.get<Array<{ ts: number; m: Record<string, string> }>>('archive'),
-      this.ctx.storage.get<WriteGate>('gate'),
-      this.ctx.storage.get<PendingWrite[]>('pending'),
-    ]);
-    this.meta = meta ?? null;
-    this.raw = raw ?? {};
-    this.trip = trip ?? emptyTripState();
-    this.bucket = bucket ?? null;
-    this.archive = archive ?? [];
-    this.pending = Array.isArray(pending) ? pending : [];
-    // A DO deployed before write elision existed has no gate; the defaults
-    // above are correct for that case (nothing suppressed yet).
-    if (gate) this.gate = { ...this.gate, ...gate };
+    if (this.loaded) return;
+
+    const stored = await this.ctx.storage.get<PersistedState>(STATE_KEY);
+    if (stored) {
+      this.meta = stored.meta ?? null;
+      this.raw = stored.raw ?? {};
+      this.trip = stored.trip ?? emptyTripState();
+      this.bucket = stored.bucket ?? null;
+      this.gate = { ...this.gate, ...(stored.gate ?? {}) };
+      this.pending = Array.isArray(stored.pending) ? stored.pending : [];
+    } else {
+      // Objects written by the previous revision kept one key per field. Read
+      // them once so deploying this cannot silently reset an open drive or
+      // charge, migrate to `state`, and only then drop the old keys -- deleting
+      // first would lose the state if the object were evicted in between.
+      const legacy = await Promise.all([
+        this.ctx.storage.get<Meta>('meta'),
+        this.ctx.storage.get<Record<string, string>>('raw'),
+        this.ctx.storage.get<TripState>('trip'),
+        this.ctx.storage.get<MinuteBucket>('bucket'),
+        this.ctx.storage.get<WriteGate>('gate'),
+        this.ctx.storage.get<PendingWrite[]>('pending'),
+        this.ctx.storage.get<Array<{ ts: number; m: Record<string, string> }>>('archive'),
+      ]);
+      const [meta, raw, trip, bucket, gate, pending, archive] = legacy;
+      this.meta = meta ?? null;
+      this.raw = raw ?? {};
+      this.trip = trip ?? emptyTripState();
+      this.bucket = bucket ?? null;
+      if (gate) this.gate = { ...this.gate, ...gate };
+      this.pending = Array.isArray(pending) ? pending : [];
+      // Carry the not-yet-archived rows into memory rather than dropping them
+      // with the old key: they are still owed to R2, and the next flush (or the
+      // alarm) will write them out.
+      this.archive = Array.isArray(archive) ? archive : [];
+
+      if (meta || raw || trip || bucket || gate || pending || archive) {
+        await this.persist();
+        await this.ctx.storage.delete([
+          'meta', 'raw', 'trip', 'bucket', 'gate', 'pending', 'archive',
+        ]);
+        // Now that the old keys are gone the rows only exist in memory, so get
+        // them to R2 straight away rather than waiting for the next batch.
+        if (this.archive.length > 0) await this.flushArchive();
+      }
+    }
+    this.loaded = true;
+
+    // `alarm()` reschedules itself but nothing ever started it, so a car that
+    // went quiet left its last minute bucket and its raw archive unflushed
+    // forever. Start it here, once per object.
+    if (!(await this.ctx.storage.getAlarm())) {
+      await this.ctx.storage.setAlarm(Date.now() + ALARM_INTERVAL_MS);
+    }
   }
 
   private async persist(): Promise<void> {
-    await this.ctx.storage.put({
+    await this.ctx.storage.put(STATE_KEY, {
       meta: this.meta,
       raw: this.raw,
       trip: this.trip,
       bucket: this.bucket,
-      archive: this.archive,
       gate: this.gate,
       pending: this.pending,
-    });
+    } satisfies PersistedState);
+    this.lastPersistMs = Date.now();
+  }
+
+  /**
+   * Writes storage only when it is worth it: immediately on a session
+   * boundary or when a D1 write has failed and left an unlanded event behind,
+   * otherwise on the live or idle interval.
+   */
+  private async maybePersist(live: boolean, force: boolean): Promise<void> {
+    const interval = live ? LIVE_PERSIST_MS : IDLE_PERSIST_MS;
+    if (!force && Date.now() - this.lastPersistMs < interval) return;
+    await this.persist();
   }
 
   // -------------------------------------------------------------------------
@@ -331,16 +483,20 @@ export class VehicleState extends DurableObject<Env> {
     const result = step(this.trip, snap, dtMs);
     this.trip = result.state;
 
+    const live = isLive(snap);
+
     // Archive the delta before we mutate anything else.
     const delta: Record<string, string> = {};
     for (const m of body.batch.metrics) delta[m.n] = m.v;
-    this.archive.push({ ts: body.batch.ts, m: delta });
+    // Only a live car is archived per batch. With the car locked the module
+    // cannot read anything new from the OBD gateway for around half an hour,
+    // so an idle car sends hundreds of identical deltas an hour and recording
+    // every one of them is pure R2 volume.
+    if (live || Date.now() - this.lastArchiveMs >= IDLE_ARCHIVE_MS) {
+      this.archive.push({ ts: body.batch.ts, m: delta });
+      this.lastArchiveMs = Date.now();
+    }
 
-    // Persist the state machine's verdict *before* attempting D1. Previously
-    // `writeToD1` ran first and `persist()` last, so a failed D1 write (most
-    // often the Free-tier 100k rows/day ceiling) threw out of handleIngest,
-    // the retry was acknowledged as a duplicate, and a finished charge/drive
-    // was never written -- leaving an orphan `complete=0` row forever.
     if (hasStateEvents(result)) {
       this.pending.push({ snap, result });
       // A quota outage can outlast many events. Keep the most recent ones and
@@ -352,7 +508,6 @@ export class VehicleState extends DurableObject<Env> {
         });
         this.pending.splice(0, this.pending.length - MAX_PENDING);
       }
-      await this.persist();
       await this.flushPending();
     } else {
       // Heartbeat-only batches are safe to drop: the next sample or the
@@ -365,7 +520,14 @@ export class VehicleState extends DurableObject<Env> {
     this.broadcast(snap);
 
     if (this.archive.length >= ARCHIVE_FLUSH_ROWS) await this.flushArchive();
-    await this.persist();
+
+    // Storage is written on a session boundary, whenever a D1 write failed and
+    // left an unlanded event behind (that event has to survive an eviction or
+    // the drive/charge stays orphaned with `complete=0`), and otherwise on the
+    // live or idle interval. It used to be written on every batch -- seven
+    // rows each time -- which is what exhausted the Free plan's 100k daily
+    // row-write quota and took ingest down entirely.
+    await this.maybePersist(live, isSessionBoundary(result) || this.pending.length > 0);
 
     return Response.json({
       ok: true,
@@ -381,6 +543,13 @@ export class VehicleState extends DurableObject<Env> {
    * On failure we roll the write-elision gate back too, so the retry cannot
    * conclude "that row was already written" from a gate that moved forward
    * just before the batch failed.
+   *
+   * Only the failure path writes storage. A drained `pending` needs no write --
+   * the event is already in D1 -- and persisting after every successful item is
+   * what used to burn the daily row-write quota during a drive, where a point
+   * lands on almost every batch. A retained item is different: it is the one
+   * thing that has to survive an eviction, or a finished drive or charge stays
+   * orphaned with `complete=0` forever.
    */
   private async flushPending(): Promise<void> {
     while (this.pending.length > 0) {
@@ -389,10 +558,10 @@ export class VehicleState extends DurableObject<Env> {
       try {
         await this.writeToD1(item.snap, item.result);
         this.pending.shift();
-        await this.persist();
       } catch (err) {
         this.gate = gateBefore;
         console.error('D1 write failed; event retained for the next batch', err);
+        await this.persist();
         return;
       }
     }
@@ -426,7 +595,13 @@ export class VehicleState extends DurableObject<Env> {
     // only a quiet car is thinned, and then only down to a heartbeat.
     const sKey = sampleKey(snap, pilotA);
     const lKey = latestKey(snap);
-    const writeSample = sKey !== gate.lastSampleKey || snap.ts - gate.lastSampleMs >= SAMPLE_HEARTBEAT_MS;
+    // A parked car's sample heartbeat is stretched to the module's real refresh
+    // cadence (see IDLE_SAMPLE_HEARTBEAT_MS): a locked car yields nothing new
+    // for around half an hour, so a five-minute "still here" row records the
+    // same observation six times. A genuine change is written immediately
+    // either way -- only the heartbeat moves.
+    const sampleHeartbeat = isLive(snap) ? SAMPLE_HEARTBEAT_MS : IDLE_SAMPLE_HEARTBEAT_MS;
+    const writeSample = sKey !== gate.lastSampleKey || snap.ts - gate.lastSampleMs >= sampleHeartbeat;
     const writeLatest = lKey !== gate.lastLatestKey || snap.ts - gate.lastLatestMs >= LATEST_HEARTBEAT_MS;
 
     // --- latest snapshot (hot path) ---
@@ -787,7 +962,13 @@ export class VehicleState extends DurableObject<Env> {
     const bucketMs = Math.floor(snap.ts / 60000) * 60000;
     const existing = this.bucket;
     if (!existing || existing.bucketMs !== bucketMs) {
-      if (existing) void this.flushBucket(existing);
+      // A rejected promise here would surface as an unhandled rejection in the
+      // object rather than being logged where it can be seen.
+      if (existing) {
+        void this.flushBucket(existing).catch((err) => {
+          console.error('minute bucket flush failed', err);
+        });
+      }
       this.bucket = {
         bucketMs,
         n: 0,
@@ -899,7 +1080,11 @@ export class VehicleState extends DurableObject<Env> {
     if (!this.meta || this.archive.length === 0) return;
     const rows = this.archive;
     this.archive = [];
-    const key = `raw/${this.meta.vehicleId}/${new Date(rows[0].ts).toISOString().slice(0, 13)}/${this.meta.archiveSeq++}.ndjson`;
+    // Keyed by the first row's timestamp rather than a counter kept in `meta`.
+    // The counter was only persisted on the same throttled schedule as
+    // everything else, so an eviction reset it and the next flush overwrote a
+    // real archive object. The timestamp is unique per flush by construction.
+    const key = `raw/${this.meta.vehicleId}/${new Date(rows[0].ts).toISOString().slice(0, 13)}/${rows[0].ts}.ndjson`;
     const body = rows.map((r) => JSON.stringify({ ts: r.ts, m: r.m })).join('\n') + '\n';
     try {
       await this.env.ARCHIVE.put(key, body, {
@@ -946,6 +1131,17 @@ export class VehicleState extends DurableObject<Env> {
   }
 
   private broadcast(snap: Snapshot): void {
+    // An unchanged snapshot is not worth pushing. A parked car publishes the
+    // same metrics hundreds of times an hour, and serialising the whole raw map
+    // for every socket on every one of them is pure CPU and bandwidth. A coarse
+    // minute bucket is folded into the fingerprint so a completely static car
+    // still gets a frame every minute -- the client renders staleness from the
+    // snapshot's `ts`, so the stream must not look frozen -- while anything
+    // that actually changed goes out on the batch it changed on.
+    const key = `${latestKey(snap)}|${Math.floor(snap.ts / 60_000)}`;
+    if (key === this.lastBroadcastKey) return;
+    this.lastBroadcastKey = key;
+
     const fresh = freshness(snap);
     const payload = JSON.stringify({
       type: 'snapshot',
@@ -985,18 +1181,27 @@ export class VehicleState extends DurableObject<Env> {
   //  Alarm: flush the pending minute bucket and archive periodically
   // -------------------------------------------------------------------------
 
+  /**
+   * Started by `load()` on a cold object. Without it a car that goes quiet
+   * leaves its last minute bucket and its raw archive unflushed forever, and a
+   * D1 event retained during a quota outage waits for the car to move again
+   * rather than for the quota to reset.
+   *
+   * Costs two rows written per firing (`persist` plus `setAlarm`), so at five
+   * minutes that is ~576 a day against the 100k daily allowance.
+   */
   override async alarm(): Promise<void> {
     await this.load();
-    // A quiet car sends no new batches, so without this a pending D1 event
-    // could wait indefinitely after the write quota resets.
     await this.flushPending();
     if (this.bucket && Date.now() - this.bucket.bucketMs >= 120_000) {
       const b = this.bucket;
       this.bucket = null;
-      await this.flushBucket(b);
+      await this.flushBucket(b).catch((err) => {
+        console.error('minute bucket flush failed', err);
+      });
     }
     if (this.archive.length > 0) await this.flushArchive();
     await this.persist();
-    await this.ctx.storage.setAlarm(Date.now() + 300_000);
+    await this.ctx.storage.setAlarm(Date.now() + ALARM_INTERVAL_MS);
   }
 }

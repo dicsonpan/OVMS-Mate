@@ -92,15 +92,42 @@ export async function loadTariffContext(
   };
 }
 
+/**
+ * `Intl.DateTimeFormat` construction is one of the most expensive things a
+ * Worker can do -- far more than the `formatToParts` call it enables. The old
+ * code built a new formatter inside `minuteOfDayLocal`, and `rateAt` calls that
+ * once per slice, so a page of charges whose cost was never stored (the
+ * backfill case) did thousands of constructions in a single request and blew
+ * the Free plan's 10 ms CPU budget.
+ *
+ * Formatters are immutable and safe to reuse, so cache one per timezone. The
+ * cache is capped because `timeZone` comes from `vehicles.timezone`, i.e. from
+ * user input: a cap keeps a hostile value from growing a module-level map
+ * without bound in a long-lived isolate.
+ */
+const FORMATTER_CACHE_MAX = 16;
+const minuteFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function minuteFormatter(timeZone: string): Intl.DateTimeFormat {
+  const cached = minuteFormatters.get(timeZone);
+  if (cached) return cached;
+  // Constructed before caching, so a rejected timezone is never stored and the
+  // caller's catch still falls back to UTC on every call.
+  const created = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  if (minuteFormatters.size >= FORMATTER_CACHE_MAX) minuteFormatters.clear();
+  minuteFormatters.set(timeZone, created);
+  return created;
+}
+
 /** Minute-of-day in the vehicle's own timezone (tariff segments are local). */
 export function minuteOfDayLocal(ms: number, timeZone: string): number {
   try {
-    const parts = new Intl.DateTimeFormat('en-GB', {
-      timeZone,
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).formatToParts(new Date(ms));
+    const parts = minuteFormatter(timeZone).formatToParts(new Date(ms));
     const h = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
     const m = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
     return (h % 24) * 60 + m;
