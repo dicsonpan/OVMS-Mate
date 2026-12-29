@@ -41,14 +41,16 @@ from the car. Two consequences follow everywhere in this codebase:
    information. Everything is sized to fit inside the **Cloudflare Workers Free**
    plan (see [Write economy and Free-plan budgets](#write-economy-and-free-plan-budgets)).
 
-The browser interface (Chinese UI) is the full product; native shells and the
-mini program are read-only companions built on top of the same data.
+The browser interface (简体中文 or English, see
+[Internationalisation](#internationalisation-zh-cn-en)) is the full product;
+native shells and the mini program are read-only companions built on top of the
+same data.
 
 ## Clients at a glance
 
 | Client | Where it lives | Auth | Transport | Status |
 |---|---|---|---|---|
-| **Web SPA** | `App.tsx`, `components/`, `services/` — served by the Worker from `dist/` | `__Host-ovmsmate_session` HttpOnly cookie | Relative `/api/*` (CSRF header `X-Requested-With: ovmsmate`) + `wss://…/stream` | Full feature set (live stream, map, drives, charges, tariffs, vehicle/credential admin, tokens, beta review) |
+| **Web SPA** | `App.tsx`, `components/`, `services/` — served by the Worker from `dist/` | `__Host-ovmsmate_session` HttpOnly cookie | Relative `/api/*` (CSRF header `X-Requested-With: ovmsmate`) + `wss://…/stream` | Full feature set (live stream, map, drives, charges, tariffs, vehicle/credential admin, tokens, beta review). UI in 简体中文 or English; map engine picked by viewer location |
 | **Android shell** | `android/` (Capacitor 8.7.2, Java `MainActivity`), `capacitor.config.ts` | Same cookie as Web — WebView document origin **is** `https://ovmsmate.com` | Same as Web, zero backend changes | Builds in CI (debug APK artifact verified). Online shell only; release APK requires your own signing key |
 | **HarmonyOS NEXT shell** | `harmony/` (Stage model, ArkTS, ArkWeb `Web` component) | Same cookie as Web — ArkWeb loads `https://ovmsmate.com` | Same as Web, zero backend changes | Builds in Huawei Cloud DevSpace (`unsigned` HAP). Device install needs a Huawei debug/release certificate + profile |
 | **WeChat mini program** | `ovmsmate/` (native mini program, not web-view) | Bearer personal token `ovms_…` (`Authorization: Bearer`) stored in `wx.setStorageSync` | `wx.request` → `/api/v1/*` (HTTPS) | Four pages, read-only v1: live status, drive/charge list, summary metrics + simple bar curve. No trajectory map yet; not uploaded to WeChat review |
@@ -70,6 +72,7 @@ graph LR
     VS -- "KV: tokens & rate limits" --> KV[("Cloudflare KV")]
     Worker -- "static assets (dist/)" --> Web["Web SPA / Android / HarmonyOS WebView"]
     Web -- "WebSocket /stream" --> VS
+    Web -- "/_TMapService (key proxy)" --> TMap["Tencent Location Service"]
     MP["WeChat mini program<br/>ovmsmate/"] -- "Bearer ovms_ token" --> Worker
 ```
 
@@ -109,6 +112,12 @@ Why this shape:
 | `worker/ingest.ts` | Bridge ingest (`POST /api/ingest`) and provisioning job endpoints |
 | `bridge/` | Node bridge (`src/index.ts`); `build.mjs` bundles `dist/bridge.cjs` (CJS, zero runtime npm deps) |
 | `App.tsx`, `components/`, `services/` | React SPA (tabs: Home, Map, Drives, Charging, Cars, Settings, plus Review for admins) |
+| `i18n/` | `zh-CN.ts` and `en.ts` message dictionaries; `en` is typed against `zh-CN`, so a missing key fails `tsc` |
+| `services/i18n.tsx` | Locale resolution, `useI18n()` / `t()`, memoised `Intl` formatters |
+| `services/mapProvider.ts` | Which map engine to render, from the viewer's country, plus `?map=` and the Settings override |
+| `services/coords.ts`, `services/geocode.ts` | WGS-84 → GCJ-02 conversion; provider-aware reverse geocoding with a small cache |
+| `components/map/` | `LeafletMap.tsx` (OpenStreetMap) and `TencentMap.tsx` (Tencent Location Service), both lazy-loaded |
+| `worker/map-proxy.ts` | Injects `TMAP_KEY` server-side for the Tencent SDK under `/_TMapService` |
 | `public/`, `brand/` | Web icons, `manifest.webmanifest` (PWA-installable metadata), and the full logo kit (SVG/PNG sources, brand sheet HTML) |
 | `capacitor.config.ts`, `android/` | Capacitor 8 Android shell (`com.ovmsmate.app`) |
 | `harmony/` | HarmonyOS NEXT ArkTS Stage shell (`com.ovmsmate.app`) |
@@ -168,6 +177,123 @@ would be rebroadcast forever. Measured on this car: `location status` reported
 plausible Shanghai coordinate. The module also omits `v.p.gpslock` entirely when
 it sees no satellites, so an absent `gpslock` is treated as "no fix" (`lat`/`lng`
 return `null` and `freshness.gpsFix` is `false`).
+
+## Internationalisation (zh-CN, en)
+
+Two locales, no i18n library. `services/i18n.tsx` resolves the locale once,
+before the first render, in this order:
+
+1. `?lang=zh-CN` / `?lang=en` in the URL — shareable, so a screenshot link keeps
+   its language
+2. `localStorage["ovmsmate:locale"]` — the user's explicit choice
+3. `navigator.languages` — first run on a device
+4. `en` — an unknown language must not fall back to Chinese
+
+It keeps `document.documentElement.lang` in sync and exposes `useI18n()`
+(`locale`, `setLocale`, `t(key, params)`) plus memoised `Intl` formatters for
+dates and numbers. The switch (`components/LanguageSwitch.tsx`) is on the
+sign-in screen and in Settings, because a visitor should not have to sign in
+before they can read the form.
+
+The dictionaries in `i18n/` are flat key → string maps, and `en` is typed as
+`Record<MessageKey, string>` where `MessageKey` is derived from `zh-CN`. A key
+that exists in one language and not the other — or a typo in a `t()` call —
+fails `npx tsc --noEmit` instead of quietly showing Chinese to an English user
+at runtime. That is the whole reason for not using a library here: the app needs
+key lookup with interpolation, a persisted choice and locale-aware formatting,
+and the type checker does the missing-translation work for free.
+
+Not translated yet: the messages the Worker returns (`error` strings,
+`freshness.reason`) and its transactional mail are Chinese-only — they need error
+codes rather than sentences before they can follow the locale — and the WeChat
+mini program carries its own hardcoded copy.
+
+### Adding a language
+
+1. Copy `i18n/en.ts` to `i18n/<locale>.ts` and translate the values; the
+   `Record<MessageKey, string>` type keeps every key present.
+2. Add the locale to `LOCALES` and `DICTS` in `services/i18n.tsx`, and teach
+   `normalise()` which `navigator.languages` tags map onto it.
+3. Nothing else. `t()`, the `Intl` formatters and the language switch follow
+   `locale`, and the map engine deliberately does not — it follows the viewer's
+   country, so a new language cannot accidentally change which base map a user
+   sees.
+
+Traditional Chinese is the obvious next one. Note that `normalise()` currently
+folds every `zh*` tag into `zh-CN`, so `zh-TW` has to be split out there when
+that locale is added.
+
+## Maps and coordinates
+
+The map engine follows **where the viewer is**, not the interface language.
+OpenStreetMap tiles are unreachable from inside China, which is the entire reason
+this section exists:
+
+| Viewer location | Engine |
+|---|---|
+| China — mainland, Hong Kong, Macao, Taiwan | Tencent Location Service (JavaScript API GL) |
+| Everywhere else | Leaflet + OpenStreetMap (the original map) |
+
+The country comes from Cloudflare's edge (`request.cf.country`) through the
+`/_TMapService/status` probe, so there is no permission prompt, no third-party IP
+lookup and no location data leaving the app. The rule lives in
+`services/mapProvider.ts`; `components/LiveMap.tsx` only dispatches, and both
+engines are `lazy()` chunks (Leaflet ≈ 157 kB, Tencent ≈ 4 kB), so a session in
+China never downloads Leaflet and vice versa.
+
+Two escape hatches, because edge geolocation is not perfect — a mainland viewer
+behind a foreign VPN would otherwise be served a map that cannot load:
+
+* `?map=tencent` / `?map=leaflet` — applies to that page load only
+* Settings → Map → Auto / Tencent Maps / OpenStreetMap — persisted in
+  `localStorage["ovmsmate:map"]`
+
+If the probe fails (offline, Worker unreachable) the language is the only signal
+left, and a Chinese UI is the better guess for a viewer in China.
+
+### Coordinates
+
+The database keeps what the module reported: **WGS-84**. Domestic base maps are
+GCJ-02, so a WGS-84 point drawn on one lands 100–700 m away from where the car
+actually is. `services/coords.ts` converts at render time and nowhere else —
+which is also what makes switching between two GCJ-02 providers free, and why a
+drive trajectory of ~2000 points is converted locally instead of through a
+metered endpoint that caps a request at 40–100 points.
+
+`needsGcj02()` follows Tencent's own rule rather than the conventional bounding
+box: GCJ-02 on the mainland and in Hong Kong and Macao, WGS-84 for Taiwan and
+overseas. Taiwan sits inside the usual box and would otherwise be converted by
+mistake.
+
+### The key never reaches the browser
+
+A key in a public bundle is a key anyone can lift and spend, so the Tencent SDK
+is loaded without one: `window._TMapSecurityConfig.serviceHost` points at this
+app's own Worker, and `worker/map-proxy.ts` appends `TMAP_KEY` before forwarding
+the four endpoints the SDK uses (`pingd`, `checkKey`, `oversea`, `service`). The
+proxy is session-gated, so it cannot be turned into a free relay, and
+`/_TMapService/status` reports whether a key is configured so a missing secret
+shows an explanation instead of a blank map.
+
+Two operational details that cost real time if missed:
+
+* **The proxy forwards the page's `Referer`.** Tencent validates a key's domain
+  whitelist from it and the Worker has none of its own; without forwarding, every
+  call is rejected with `status 110 来源域名未被授权` even though the page that
+  made the request is on an authorised domain. Add *every* hostname that serves
+  the SPA to the whitelist — `ovmsmate.com` **and** `www.ovmsmate.com`.
+* **A new key starts on a trial quota.** Allocate real quota in
+  控制台 → 配额管理, or the map dies with `status 121 此key每日调用量已达到上限`
+  after a handful of loads.
+
+Reverse geocoding follows the same provider (`services/geocode.ts`): Tencent's
+WebService geocoder through the proxy for viewers in China, Nominatim for
+everyone else, cached by rounded coordinate so a parked car with a jittering fix
+does not quietly burn the daily quota.
+
+Compliance notes: for viewers in China only licensed domestic providers are
+used, the SDK's logo and attribution are left untouched, and a Chinese viewer
+never silently falls back to OpenStreetMap — a wrong map is worse than no map.
 
 ## Charging cost and peak/valley tariffs
 
@@ -515,6 +641,7 @@ npx wrangler d1 migrations apply ovmsmate --remote
 npx wrangler secret put PASSWORD_PEPPER     # 32+ random bytes
 npx wrangler secret put DATA_KEY            # base64 of 32 random bytes (AES-256-GCM)
 npx wrangler secret put INGEST_HMAC_KEY     # shared with the bridge
+npx wrangler secret put TMAP_KEY            # Tencent Location Service key (map for viewers in China)
 npm run build && npx wrangler deploy
 ```
 
@@ -523,7 +650,9 @@ Non-secret config lives in `wrangler.toml`:
 * Bindings: D1 `DB` (`ovmsmate`), KV `KV`, R2 `ARCHIVE` (`ovmsmate-archive`),
   Durable Objects `VEHICLE_STATE` (`VehicleState`) and `PASSWORD_HASHER`
   (`PasswordHasher`, migrations tags `v1`/`v2` use `new_sqlite_classes`), Send
-  Email `EMAIL`, static assets `ASSETS` (`run_worker_first = ["/api/*"]`).
+  Email `EMAIL`, static assets `ASSETS`
+  (`run_worker_first = ["/api/*", "/_TMapService*"]` — the Tencent key proxy has
+  to reach the Worker, otherwise the SPA fallback answers it with `index.html`).
 * Routes: `api.ovmsmate.com`, `ovmsmate.com`, `www.ovmsmate.com` (custom domains).
 * Cron trigger: `17 3 * * *` (03:17 UTC daily) → `scheduled()` deletes
   `telemetry_samples` older than `RAW_RETENTION_DAYS` (14 days), expired
@@ -615,6 +744,23 @@ How ingest failures behave (read this before changing queue settings):
   keystore; HAPs need Huawei signing. `capacitor` `server.url` / `allowNavigation`
   are officially documented as not intended for production — accepted here for a
   thin online container and guarded by `npm run guard:shells`.
+* **Styling still comes from a CDN.** `index.html` loads Tailwind from
+  `cdn.tailwindcss.com`, which is not reliably reachable from inside China. The
+  map itself no longer depends on anything overseas (Leaflet's CSS and marker
+  icons are bundled, the Tencent path loads nothing from abroad), but the page
+  still does — moving Tailwind into the Vite build is the next step for mainland
+  users.
+* **Server-side copy is Chinese-only.** `error` strings, `freshness.reason` and
+  the transactional mail arrive from the Worker as Chinese sentences. The SPA
+  localises its own wording around them; turning them into error codes is the
+  prerequisite for a fully bilingual product.
+* **The Tencent map is not styled yet.** The dark `mapStyleId` has to be
+  activated in the Tencent console; until then the default vector base map is
+  used, which does not match the dark UI.
+* **The China map depends on two console settings.** The domain whitelist must
+  cover every hostname that serves the SPA (`ovmsmate.com` **and**
+  `www.ovmsmate.com`), and the key needs real quota allocated in 配额管理 — a new
+  key's trial quota runs out within a few map loads.
 * **WeChat mini program constraints.** It needs a registered mini program AppID
   you control with `https://ovmsmate.com` whitelisted, and a user must paste an
   `ovms_` token (no password login in the mini program). It has no live WebSocket
