@@ -1,0 +1,98 @@
+<view class="page">
+    <view class="topbar">
+        <text class="brand">ovmsmate</text>
+        <text class="refresh" bindtap="handleRefresh">刷新</text>
+    </view>
+
+    <view wx:if="{{viewState === 'auth'}}" class="state-card">
+        <text class="state-icon">⚿</text>
+        <text class="state-title">需要 API Token</text>
+        <text class="state-description">小程序沿用 ovmsmate.com 现有后端。请先在网页端「设置 → API Token」生成个人令牌，再到「我的」中填入。</text>
+        <button class="primary-button state-button" bindtap="goSettings">去配置 Token</button>
+    </view>
+
+    <view wx:elif="{{viewState === 'loading'}}" class="state-card">
+        <view class="spinner"></view>
+        <text class="state-title">正在加载车辆状态</text>
+        <text class="state-description">正在读取服务器派生的最新遥测数据。</text>
+    </view>
+
+    <view wx:elif="{{viewState === 'error'}}" class="state-card">
+        <text class="state-icon error-icon">!</text>
+        <text class="state-title">加载失败</text>
+        <text class="state-description">{{errorText}}</text>
+        <button class="primary-button state-button" bindtap="handleRefresh">重新加载</button>
+        <button wx:if="{{showTokenHint}}" class="secondary-button state-button" bindtap="goSettings">修改 Token</button>
+    </view>
+
+    <view wx:elif="{{viewState === 'empty'}}" class="state-card">
+        <text class="state-icon">○</text>
+        <text class="state-title">暂无车辆</text>
+        <text class="state-description">当前令牌下还没有绑定车辆，请先在网页端添加车辆。</text>
+        <button class="secondary-button state-button" bindtap="handleRefresh">重新检查</button>
+    </view>
+
+    <block wx:else>
+        <picker wx:if="{{vehicles.length > 1}}" mode="selector" range="{{vehicleNames}}" value="{{vehicleIndex}}" bindchange="onVehicleChange">
+            <view class="picker">
+                <text>{{vehicleName}}</text>
+                <text class="picker-hint">切换车辆 ▾</text>
+            </view>
+        </picker>
+
+        <view class="hero-card">
+            <view class="hero-head">
+                <text class="vehicle-name">{{vehicleName}}</text>
+                <text class="activity-badge {{activityClass}}">{{activityText}}</text>
+            </view>
+
+            <view wx:if="{{!freshnessLive}}" class="stale-banner">
+                <text class="stale-icon">!</text>
+                <text class="stale-text">数据已过期 · {{confidenceText}}，请勿当作实时值</text>
+            </view>
+
+            <view class="soc-row">
+                <text class="soc-number">{{socText}}</text>
+                <text class="soc-unit">%</text>
+                <view class="soc-meta">
+                    <text class="soc-label">剩余电量</text>
+                    <text class="soc-sub">{{freshnessText}} · {{confidenceText}}</text>
+                </view>
+            </view>
+            <view class="soc-bar">
+                <view class="soc-fill" style="width: {{socWidth}}"></view>
+            </view>
+
+            <view class="metric-grid">
+                <view class="metric">
+                    <text class="metric-label">估算续航</text>
+                    <text class="metric-value">{{rangeText}}</text>
+                </view>
+                <view class="metric">
+                    <text class="metric-label">车速</text>
+                    <text class="metric-value">{{speedText}}</text>
+                </view>
+                <view class="metric">
+                    <text class="metric-label">充电功率</text>
+                    <text class="metric-value">{{powerText}}</text>
+                </view>
+                <view class="metric">
+                    <text class="metric-label">总里程</text>
+                    <text class="metric-value">{{odometerText}}</text>
+                </view>
+            </view>
+            <text class="updated-text">服务器数据时间：{{updatedText}}</text>
+        </view>
+
+        <view class="card" wx:if="{{flags.length > 0}}">
+            <text class="section-title">车辆状态</text>
+            <view class="flag-list">
+                <view class="flag" wx:for="{{flags}}" wx:key="label">
+                    <text class="flag-label">{{item.label}}</text>
+                    <text class="flag-value {{item.tone}}">{{item.value}}</text>
+                </view>
+            </view>
+            <text class="muted flag-note">锁、车门与充电结论均由服务器派生；车辆休眠时显示最后已知值。</text>
+        </view>
+    </block>
+</view>

@@ -1,0 +1,243 @@
+.topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 24rpx;
+}
+
+.brand {
+    font-size: 34rpx;
+    font-weight: 700;
+    letter-spacing: 1rpx;
+    color: #1769e0;
+}
+
+.refresh {
+    padding: 10rpx 24rpx;
+    border-radius: 999rpx;
+    background: #e9f0fb;
+    color: #1769e0;
+    font-size: 24rpx;
+}
+
+.picker {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 20rpx 28rpx;
+    margin-bottom: 20rpx;
+    border-radius: 18rpx;
+    background: #ffffff;
+    font-size: 28rpx;
+    font-weight: 600;
+}
+
+.picker-hint {
+    color: #1769e0;
+    font-size: 24rpx;
+    font-weight: 400;
+}
+
+.hero-card {
+    box-sizing: border-box;
+    padding: 32rpx;
+    border-radius: 24rpx;
+    background: linear-gradient(160deg, #1769e0 0%, #0d4fa8 100%);
+    color: #ffffff;
+    box-shadow: 0 12rpx 32rpx rgba(23, 105, 224, 0.18);
+}
+
+.hero-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.vehicle-name {
+    font-size: 32rpx;
+    font-weight: 600;
+}
+
+.activity-badge {
+    padding: 8rpx 20rpx;
+    border-radius: 999rpx;
+    font-size: 22rpx;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.2);
+}
+
+.badge-drive {
+    background: #e6f4ea;
+    color: #137333;
+}
+
+.badge-charge {
+    background: #e6f4ea;
+    color: #137333;
+}
+
+.badge-park {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+}
+
+.badge-idle {
+    background: rgba(255, 255, 255, 0.16);
+    color: #e8eef7;
+}
+
+.stale-banner {
+    display: flex;
+    align-items: center;
+    margin-top: 24rpx;
+    padding: 16rpx 20rpx;
+    border-radius: 14rpx;
+    background: #fff4e5;
+    color: #a85a00;
+    font-size: 24rpx;
+}
+
+.stale-icon {
+    display: flex;
+    width: 36rpx;
+    height: 36rpx;
+    margin-right: 14rpx;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: #f5a623;
+    color: #ffffff;
+    font-weight: 700;
+}
+
+.stale-text {
+    flex: 1;
+}
+
+.soc-row {
+    display: flex;
+    align-items: baseline;
+    margin-top: 36rpx;
+}
+
+.soc-number {
+    font-size: 112rpx;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.soc-unit {
+    margin-left: 8rpx;
+    font-size: 40rpx;
+    opacity: 0.85;
+}
+
+.soc-meta {
+    display: flex;
+    margin-left: auto;
+    flex-direction: column;
+    align-items: flex-end;
+}
+
+.soc-label {
+    font-size: 26rpx;
+    font-weight: 600;
+}
+
+.soc-sub {
+    margin-top: 6rpx;
+    font-size: 22rpx;
+    opacity: 0.8;
+}
+
+.soc-bar {
+    height: 14rpx;
+    margin-top: 24rpx;
+    border-radius: 999rpx;
+    background: rgba(255, 255, 255, 0.25);
+    overflow: hidden;
+}
+
+.soc-fill {
+    height: 100%;
+    border-radius: 999rpx;
+    background: #ffffff;
+}
+
+.metric-grid {
+    display: flex;
+    margin-top: 32rpx;
+    flex-wrap: wrap;
+}
+
+.metric {
+    box-sizing: border-box;
+    width: 50%;
+    padding: 16rpx 16rpx 16rpx 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.metric-label {
+    font-size: 22rpx;
+    opacity: 0.78;
+}
+
+.metric-value {
+    margin-top: 6rpx;
+    font-size: 32rpx;
+    font-weight: 600;
+}
+
+.updated-text {
+    display: block;
+    margin-top: 12rpx;
+    font-size: 22rpx;
+    opacity: 0.72;
+}
+
+.flag-list {
+    margin-top: 16rpx;
+}
+
+.flag {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 20rpx 0;
+    border-top: 2rpx solid #f0f2f5;
+}
+
+.flag-label {
+    color: #646a73;
+    font-size: 26rpx;
+}
+
+.flag-value {
+    font-size: 26rpx;
+    font-weight: 500;
+    text-align: right;
+}
+
+.flag-value.ok {
+    color: #137333;
+}
+
+.flag-value.warn {
+    color: #c5221f;
+}
+
+.flag-value.neutral {
+    color: #1f2329;
+}
+
+.flag-note {
+    display: block;
+    margin-top: 12rpx;
+    line-height: 1.6;
+}
+
+.state-button {
+    margin-top: 28rpx;
+    min-width: 320rpx;
+}

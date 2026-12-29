@@ -1,0 +1,60 @@
+.subtitle {
+    display: block;
+    margin-top: 10rpx;
+}
+
+.metric-list {
+    margin-top: 20rpx;
+}
+
+.metric-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 20rpx 0;
+    border-top: 2rpx solid #f0f2f5;
+}
+
+.metric-label {
+    color: #646a73;
+    font-size: 26rpx;
+}
+
+.metric-value {
+    font-size: 28rpx;
+    font-weight: 600;
+}
+
+.chart-note {
+    display: block;
+    margin-top: 10rpx;
+}
+
+.chart {
+    display: flex;
+    align-items: flex-end;
+    height: 260rpx;
+    margin-top: 28rpx;
+    padding: 12rpx 0;
+    border-bottom: 2rpx solid #e8ecf0;
+}
+
+.bar-wrap {
+    flex: 1;
+    height: 100%;
+    display: flex;
+    align-items: flex-end;
+    padding: 0 2rpx;
+}
+
+.bar {
+    width: 100%;
+    border-radius: 4rpx 4rpx 0 0;
+    background: #1769e0;
+    opacity: 0.85;
+}
+
+.state-button {
+    margin-top: 28rpx;
+    min-width: 320rpx;
+}

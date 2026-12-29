@@ -1,0 +1,47 @@
+<view class="page">
+    <view class="brand-bar">
+        <text class="brand">ovmsmate</text>
+        <text class="badge">小程序</text>
+    </view>
+
+    <view class="card">
+        <text class="section-title">后端连接</text>
+        <text class="muted desc">沿用 ovmsmate.com 现有后端，只读访问与网页端一致的数据。</text>
+
+        <text class="field-label">服务器地址</text>
+        <input class="field" value="{{baseInput}}" bindinput="onBaseInput" placeholder="https://ovmsmate.com" auto-capitalize="none" />
+
+        <text class="field-label">个人访问令牌（ovms_…）</text>
+        <input class="field" password="true" value="{{tokenInput}}" bindinput="onTokenInput" placeholder="在网页端「设置 → API Token」生成" auto-capitalize="none" />
+        <button class="secondary-button paste-button" bindtap="pasteToken">从剪贴板粘贴令牌</button>
+
+        <view class="actions">
+            <button class="primary-button action" bindtap="saveConfig">保存并测试</button>
+            <button wx:if="{{hasToken}}" class="secondary-button action" bindtap="clearToken">清除令牌</button>
+        </view>
+
+        <view class="test-result {{testState}}">
+            <text>{{testText}}</text>
+            <text wx:if="{{accountEmail}}" class="account">{{accountEmail}}</text>
+            <text wx:if="{{scopesText}}" class="scopes">权限：{{scopesText}}</text>
+        </view>
+    </view>
+
+    <view class="card">
+        <text class="section-title">数据概况</text>
+        <view class="stat-grid">
+            <view class="stat"><text class="stat-value">{{vehiclesCount}}</text><text class="stat-label">车辆</text></view>
+            <view class="stat"><text class="stat-value">{{drivesCount}}</text><text class="stat-label">行程</text></view>
+            <view class="stat"><text class="stat-value">{{chargesCount}}</text><text class="stat-label">充电</text></view>
+            <view class="stat"><text class="stat-value">{{totalKm}}</text><text class="stat-label">总里程</text></view>
+        </view>
+        <text class="muted cost-note">累计充电费用：{{totalCost}}</text>
+    </view>
+
+    <view class="card">
+        <text class="section-title">使用说明</text>
+        <text class="muted help">1. 登录 ovmsmate.com 网页端，在「设置 → API Token」创建新令牌（仅显示一次）。</text>
+        <text class="muted help">2. 将令牌粘贴到上方并保存，即可查看实时车辆状态、行程与充电记录。</text>
+        <text class="muted help">3. 真机预览前需在微信公众平台将 https://ovmsmate.com 加入 request 合法域名；开发调试可在开发者工具中关闭域名校验。</text>
+    </view>
+</view>

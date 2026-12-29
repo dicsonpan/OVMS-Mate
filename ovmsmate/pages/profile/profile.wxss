@@ -1,0 +1,134 @@
+.brand-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 24rpx;
+}
+
+.brand {
+    font-size: 34rpx;
+    font-weight: 700;
+    color: #1769e0;
+}
+
+.badge {
+    padding: 8rpx 20rpx;
+    border-radius: 999rpx;
+    background: #e9f0fb;
+    color: #1769e0;
+    font-size: 22rpx;
+}
+
+.desc {
+    display: block;
+    margin-top: 10rpx;
+    line-height: 1.6;
+}
+
+.field-label {
+    display: block;
+    margin-top: 28rpx;
+    margin-bottom: 12rpx;
+    font-size: 26rpx;
+    font-weight: 600;
+}
+
+.field {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 88rpx;
+    padding: 20rpx 24rpx;
+    border: 2rpx solid #dfe4ea;
+    border-radius: 14rpx;
+    background: #fafbfc;
+    font-size: 26rpx;
+    line-height: 1.4;
+}
+
+.paste-button {
+    margin-top: 16rpx;
+    width: 100%;
+    font-size: 26rpx;
+}
+
+.paste-button::after {
+    border: none;
+}
+
+.actions {
+    display: flex;
+    margin-top: 28rpx;
+}
+
+.action {
+    flex: 1;
+    margin-right: 16rpx;
+}
+
+.action:last-child {
+    margin-right: 0;
+}
+
+.test-result {
+    display: flex;
+    margin-top: 24rpx;
+    padding: 18rpx 20rpx;
+    border-radius: 14rpx;
+    flex-direction: column;
+    font-size: 24rpx;
+    background: #f2f4f7;
+    color: #646a73;
+}
+
+.test-result.ok {
+    background: #eaf6ee;
+    color: #137333;
+}
+
+.test-result.error {
+    background: #fdecec;
+    color: #c5221f;
+}
+
+.account,
+.scopes {
+    margin-top: 6rpx;
+    font-size: 22rpx;
+}
+
+.stat-grid {
+    display: flex;
+    margin-top: 20rpx;
+    flex-wrap: wrap;
+}
+
+.stat {
+    box-sizing: border-box;
+    width: 50%;
+    padding: 18rpx 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.stat-value {
+    font-size: 36rpx;
+    font-weight: 700;
+    color: #1769e0;
+}
+
+.stat-label {
+    margin-top: 6rpx;
+    color: #7a828d;
+    font-size: 24rpx;
+}
+
+.cost-note {
+    display: block;
+    margin-top: 12rpx;
+}
+
+.help {
+    display: block;
+    margin-top: 16rpx;
+    line-height: 1.6;
+}

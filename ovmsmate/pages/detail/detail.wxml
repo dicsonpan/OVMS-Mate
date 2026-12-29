@@ -1,0 +1,36 @@
+<view class="page">
+    <view class="state-card" wx:if="{{viewState === 'loading'}}">
+        <view class="spinner"></view>
+        <text class="state-title">正在加载详情</text>
+    </view>
+
+    <view class="state-card" wx:elif="{{viewState === 'error'}}">
+        <text class="state-icon error-icon">!</text>
+        <text class="state-title">加载失败</text>
+        <text class="state-description">{{errorText}}</text>
+        <button class="primary-button state-button" bindtap="handleRetry">重新加载</button>
+    </view>
+
+    <block wx:else>
+        <view class="card">
+            <text class="section-title">{{title}}</text>
+            <text class="muted subtitle">{{subtitle}}</text>
+            <view class="metric-list">
+                <view class="metric-row" wx:for="{{metrics}}" wx:key="label">
+                    <text class="metric-label">{{item.label}}</text>
+                    <text class="metric-value">{{item.value}}</text>
+                </view>
+            </view>
+        </view>
+
+        <view class="card">
+            <text class="section-title">{{chartTitle}}</text>
+            <text class="muted chart-note">{{chartNote}}</text>
+            <view class="chart">
+                <view class="bar-wrap" wx:for="{{bars}}" wx:key="id">
+                    <view class="bar" style="height: {{item.height}}"></view>
+                </view>
+            </view>
+        </view>
+    </block>
+</view>

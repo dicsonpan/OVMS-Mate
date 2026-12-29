@@ -1,0 +1,53 @@
+<view class="page">
+    <view class="topbar">
+        <text class="brand">ovmsmate</text>
+        <text class="vehicle">{{vehicleName}}</text>
+    </view>
+
+    <view class="tabs">
+        <view class="tab {{tab === 'drives' ? 'tab-active' : ''}}" data-tab="drives" bindtap="onTabChange">行程记录</view>
+        <view class="tab {{tab === 'charges' ? 'tab-active' : ''}}" data-tab="charges" bindtap="onTabChange">充电记录</view>
+    </view>
+
+    <view wx:if="{{viewState === 'auth'}}" class="state-card">
+        <text class="state-icon">⚿</text>
+        <text class="state-title">需要 API Token</text>
+        <text class="state-description">请先在「我的」中配置个人访问令牌。</text>
+        <button class="primary-button state-button" bindtap="goSettings">去配置 Token</button>
+    </view>
+
+    <view wx:elif="{{viewState === 'loading'}}" class="state-card">
+        <view class="spinner"></view>
+        <text class="state-title">正在加载记录</text>
+    </view>
+
+    <view wx:elif="{{viewState === 'error'}}" class="state-card">
+        <text class="state-icon error-icon">!</text>
+        <text class="state-title">加载失败</text>
+        <text class="state-description">{{errorText}}</text>
+        <button class="primary-button state-button" bindtap="handleRetry">重新加载</button>
+        <button wx:if="{{showTokenHint}}" class="secondary-button state-button" bindtap="goSettings">修改 Token</button>
+    </view>
+
+    <view wx:elif="{{viewState === 'empty'}}" class="state-card">
+        <text class="state-icon">○</text>
+        <text class="state-title">暂无记录</text>
+        <text class="state-description">{{tab === 'drives' ? '还没有识别到行程。' : '还没有已完成的充电会话。'}}</text>
+    </view>
+
+    <view wx:else>
+        <view class="item" wx:for="{{items}}" wx:key="id" data-id="{{item.id}}" bindtap="openDetail">
+            <view class="item-head">
+                <text class="item-primary">{{item.primaryText}}</text>
+                <text class="item-energy">{{item.energyText}}</text>
+            </view>
+            <text class="item-date">{{item.dateText}}</text>
+            <text class="item-meta">{{item.metaText}}</text>
+            <view class="item-foot">
+                <text>SoC {{item.socText}}</text>
+                <text class="item-arrow">查看详情 ›</text>
+            </view>
+        </view>
+        <text wx:if="{{hasMore}}" class="muted more-hint">仅显示最近 50 条，网页端可查看完整历史。</text>
+    </view>
+</view>
