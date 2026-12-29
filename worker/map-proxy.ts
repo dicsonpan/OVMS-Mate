@@ -56,6 +56,26 @@ const UPSTREAMS: Upstream[] = [
 /** Query parameters a client must never be able to set or override. */
 const RESERVED_PARAMS = ['key', 'apikey'];
 
+/**
+ * Headers worth forwarding upstream.
+ *
+ * The Referer is not optional: Tencent validates a key's domain whitelist from
+ * it, and the Worker has no Referer of its own. Without forwarding it every
+ * call is rejected with status 110 ("来源域名未被授权"), even though the browser
+ * that made the request is on an authorised domain. It is the page's own
+ * Referer being forwarded, which is exactly what a direct browser call would
+ * have sent.
+ */
+function forwardHeaders(request: Request): Headers {
+  const headers = new Headers();
+  headers.set('Accept', request.headers.get('Accept') ?? '*/*');
+  const referer = request.headers.get('Referer');
+  if (referer) headers.set('Referer', referer);
+  const origin = request.headers.get('Origin');
+  if (origin) headers.set('Origin', origin);
+  return headers;
+}
+
 export async function handleMapProxy(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -106,7 +126,7 @@ export async function handleMapProxy(request: Request, env: Env): Promise<Respon
 
   const upstreamResponse = await fetch(target.toString(), {
     method: request.method,
-    headers: { Accept: request.headers.get('Accept') ?? '*/*' },
+    headers: forwardHeaders(request),
   });
 
   const headers = new Headers(upstreamResponse.headers);
