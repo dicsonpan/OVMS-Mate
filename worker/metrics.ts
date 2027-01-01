@@ -22,6 +22,7 @@ import {
   deriveChargeSignals,
   metricBool,
   metricNum,
+  metricStr,
   parseMetricValue,
   DOOR_METRICS,
   type DoorMap,
@@ -151,6 +152,22 @@ export function buildSnapshot(
     tempBattery: num(p['v.b.temp']),
     tempAmbient: num(p['v.e.temp']),
     tempCabin: num(p['v.e.cabintemp']),
+
+    // Second-tier readings. All of these are *retained* metrics on the i3: they
+    // keep their last value after the OBD gateway goes quiet, so a stored row
+    // can be hours old. `pollerMode` / `dataAgeS` are the honesty signals, and
+    // a chart that ignores them will happily draw a flat "live" line.
+    consumptionWhKm: num(p['v.b.consumption']),
+    tempMotor: num(p['v.m.temp']),
+    tempCharger: num(p['v.c.temp']),
+    tempInverter: num(p['v.i.temp']),
+    soh: num(p['v.b.soh']),
+    current12v: num(p['v.b.12v.current']),
+    tripKm: num(p['v.p.trip']),
+    tripConsumptionWhKm: num(p['xi3.v.p.tripconsumption']),
+    energyUsedKwh: num(p['v.b.energy.used']),
+    gpsSq: num(p['v.p.gpssq']),
+    cabinIntake: metricStr(raw, 'v.e.cabinintake'),
 
     charging: charge.active,
     chargePowerKw: charge.chargePowerKw,

@@ -21,6 +21,8 @@ export interface Env {
   SESSION_TTL_SECONDS: string;
   AUTH_TOKEN_TTL_SECONDS: string;
   RAW_RETENTION_DAYS: string;
+  /** How long minute aggregates are kept. Defaults to ten years. */
+  AGG_RETENTION_DAYS?: string;
   PASSWORD_ITERATIONS: string;
   /** Comma-separated list of administrator email addresses. */
   ADMIN_EMAILS?: string;
@@ -95,6 +97,30 @@ export interface Snapshot {
   tempBattery: number | null;
   tempAmbient: number | null;
   tempCabin: number | null;
+  // --- second-tier readings -------------------------------------------------
+  // These are shown on the dashboard and were previously kept only in `raw`
+  // (so in `telemetry_latest.payload` and the R2 archive). They now have typed
+  // columns in `telemetry_samples` / `telemetry_1m` as well.
+  /** `v.b.consumption`, Wh/km. Reads 0 whenever the car is parked. */
+  consumptionWhKm: number | null;
+  tempMotor: number | null;
+  tempCharger: number | null;
+  tempInverter: number | null;
+  /** `v.b.soh`, percent. */
+  soh: number | null;
+  /** `v.b.12v.current`, amps. Noisy: never used to gate a write. */
+  current12v: number | null;
+  /** `v.p.trip`, km. Monotonic until the trip is cleared. */
+  tripKm: number | null;
+  /** `xi3.v.p.tripconsumption`, Wh/km. */
+  tripConsumptionWhKm: number | null;
+  /** `v.b.energy.used`, kWh. Monotonic until the trip is cleared. */
+  energyUsedKwh: number | null;
+  /** `v.p.gpssq`, percent. */
+  gpsSq: number | null;
+  /** `v.e.cabinintake` verbatim ("fresh", "recirc", ...). */
+  cabinIntake: string | null;
+
   charging: boolean;
   chargePowerKw: number | null;
   /** Derived from the i3-specific charging signals; see worker/status.ts. */

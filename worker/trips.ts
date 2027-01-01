@@ -112,6 +112,24 @@ export interface MinuteBucket {
   odometerMax: number | null;
   lat: number | null;
   lng: number | null;
+  // --- second-tier readings (migration 0004) --------------------------------
+  /** Only accumulated while the car is live: parked it reads 0, which would
+   *  drag the average to zero and say nothing about consumption. */
+  consumptionSum: number; consumptionN: number;
+  tempMotorSum: number; tempMotorN: number;
+  tempChargerSum: number; tempChargerN: number;
+  tempInverterSum: number; tempInverterN: number;
+  sohSum: number; sohN: number;
+  current12vSum: number; current12vN: number;
+  tripConsumptionSum: number; tripConsumptionN: number;
+  gpsSqSum: number; gpsSqN: number;
+  satCountSum: number; satCountN: number;
+  elevationSum: number; elevationN: number;
+  /** Monotonic trip counters: `max` within the minute, not an average. */
+  tripMax: number | null;
+  energyUsedMax: number | null;
+  /** Last non-empty string seen in the minute; cannot be averaged. */
+  cabinIntake: string | null;
 }
 
 export function emptyTripState(): TripState {

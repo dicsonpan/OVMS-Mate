@@ -317,6 +317,58 @@ and by read APIs (`enrichChargeCosts`, for rows whose `cost` is still NULL):
 API so it uses exactly the same rules as ingest. A fallback default rate and
 currency in the browser are kept in `localStorage` (device-local) for display only.
 
+## What is stored, and what is only shown
+
+Every metric the module publishes reaches the server. The bridge forwards
+anything under `ovmsmate/<tenant>/metric/…` (only `notify/*` and `client/*` are
+dropped) and the Durable Object merges it into one raw map; there is no
+per-metric filter. What differs is **how deeply each value is stored**.
+
+| Tier | Contents | Retention | Written when |
+|---|---|---|---|
+| Durable Object `state.raw` | merged map of every metric (latest value) | object lifetime | live 10 s / idle 5 min, forced on a session boundary |
+| D1 `telemetry_latest` | 26 typed columns **+ `payload`, the whole raw map as JSON** | forever, one row per vehicle | `latestKey` changed or 60 s heartbeat |
+| D1 `telemetry_samples` | 36 typed columns, `payload` always NULL | `RAW_RETENTION_DAYS` (14) | `sampleKey` changed or heartbeat (5 min live / 30 min idle) |
+| D1 `telemetry_1m` | minute aggregates | `AGG_RETENTION_DAYS` (10 years) | minute rollover or the 5-minute alarm |
+| R2 `raw/<vehicleId>/<hour>/<ts>.ndjson` | every metric delta of every batch | no sweep | every batch while live, every 5 min while idle |
+| `drives` / `drive_points` / `charges` / `charge_points` | trip and session records | forever | state-machine events |
+
+Because `telemetry_latest.payload` and the R2 archive keep *everything*, no
+metric is "display only" in the strict sense. What a metric can lack is **typed
+history** — a column it can be charted and queried by.
+
+Typed history exists for two groups; migration `0004_telemetry_extra.sql` added
+the second one:
+
+| Group | Columns |
+|---|---|
+| Original | SoC (display and actual), range, odometer, speed, power, voltage, current, battery / ambient / cabin temperature, charge power, pilot current, lat / lng / elevation, poller mode, awake, data age |
+| Added in `0004` | consumption (Wh/km), motor / charger / inverter temperature, SoH, 12 V voltage and current, trip distance, trip consumption, trip energy used, GPS quality, satellite count, cabin intake mode |
+
+Deliberately **not** stored as columns:
+
+* **A place name.** The address on the dashboard is reverse-geocoded in the
+  browser, so the server never sees that string. `v.p.location` — the module's
+  own "Home" / "Office" label — still rides in `payload`, in the R2 archive, and
+  in the start/end location of `drives` and `charges`.
+* **Derived state**: freshness, activity, charging phase, lock and door
+  verdicts. `worker/status.ts` computes those per request, so improving a rule
+  never has to rewrite history.
+* **Coordinates without a fix.** With no GNSS lock the snapshot drops
+  `v.p.latitude/longitude/altitude/location/gpsspeed/direction` rather than
+  carrying a stale pin forward, so those columns are NULL for that window.
+
+Two reading rules for the second group:
+
+* `v.c.temp`, `v.m.temp`, `v.i.temp`, `v.b.soh` and `v.p.gpssq` are *retained*
+  metrics on the i3: they keep their last value after the OBD gateway goes
+  quiet. Read them next to `poller_mode` / `data_age_s`, or a chart will draw a
+  flat line that looks live.
+* `consumption_avg` only accumulates while the car is live — parked, the metric
+  reads 0 and averaging that in would report a permanent zero. `trip_max` and
+  `energy_used_max` are monotonic counters that reset when the trip is cleared,
+  so a drop in the series is a reset, not data.
+
 ## Write economy and Free-plan budgets
 
 This section exists because getting it wrong **took production ingest down**.
@@ -379,14 +431,24 @@ Other load-bearing details:
   in D1; an event retained on failure is saved to DO storage immediately so it
   survives eviction instead of leaving an orphan `complete=0` drive/charge.
 * **`sampleKey` only contains columns `telemetry_samples` actually stores.**
-  Two fields are deliberately excluded:
+  Every entry is quantised (see `QUANTUM`), and the fields that would defeat
+  elision are left out:
   * `elevationM` — measured on a *parked* car, GNSS altitude wanders across
     6.5–20.5 m (14 m span). A 2 m quantum put it in **8 buckets** and defeated
     elision completely (8,928 rows/day for a parked car). `step()` still computes
     drive elevation gain/loss at full precision.
-  * `voltage12v` — not a column of `telemetry_samples` (it belongs to
-    `telemetry_latest`, where `latestKey` watches it at **whole volts** because
-    the car idles at 12.74 V right on the 12.75 rounding boundary of `toFixed(1)`).
+  * `current12v`, `gpsSq`, `satCount`, `cabinIntake`, `tripConsumptionWhKm` —
+    stored since migration `0004`, but all wobble on a parked car. They ride
+    along on rows some other field already earned instead of earning rows of
+    their own.
+  * `voltage12v` is now watched at a coarse **0.5 V** (it gained a
+    `telemetry_samples` column in `0004`). The rail idles at 12.67–12.75 V, so
+    anything finer straddles the idle value; `latestKey` watches the same field
+    at whole volts for the same reason.
+  * The seven second-tier fields that *are* watched — `soh`, `tempMotor`,
+    `tempCharger`, `tempInverter`, `consumptionWhKm`, `tripKm`, `energyUsedKwh` —
+    are either slow or only move while the car is already earning rows, so they
+    cannot raise a parked car's write rate.
 * **Remaining sharp edge:** the `vehicles.odometer_km` update gate
   (`gate.lastOdoKm`) uses exact float inequality, so if the module ever reports
   fractional float jitter on the odometer it can write an extra row per batch.
@@ -442,6 +504,14 @@ curl -H "Authorization: Bearer $OVMSMATE_TOKEN" \
 | `GET /api/v1/tariffs` | Charging locations and peak/valley segments |
 
 A WorkBuddy skill (`ovmsmate`) uses this same API.
+
+`/telemetry` returns **typed columns only**. Since migration `0004` those include
+consumption, motor / charger / inverter temperature, SoH, 12 V voltage and
+current, trip distance / consumption / energy, GPS quality, satellite count and
+cabin intake mode — see [What is stored, and what is only
+shown](#what-is-stored-and-what-is-only-shown). Anything outside the typed
+columns is reachable only through `/metrics`, which carries the *current* value
+of every metric; the R2 raw archive has no endpoint at all.
 
 ## Closed beta and authentication
 
@@ -657,9 +727,15 @@ Non-secret config lives in `wrangler.toml`:
 * Cron trigger: `17 3 * * *` (03:17 UTC daily) → `scheduled()` deletes
   `telemetry_samples` older than `RAW_RETENTION_DAYS` (14 days), expired
   `auth_tokens` (older than 7 days past expiry), `sessions` (30 days past expiry),
-  completed `mqtt_jobs` (30 days), `telemetry_1m` older than 2 years (730 days),
-  and `audit_logs` older than 180 days.
+  completed `mqtt_jobs` (30 days), `telemetry_1m` older than
+  `AGG_RETENTION_DAYS` (3650 days = 10 years), and `audit_logs` older than 180
+  days. The `telemetry_1m` delete runs **per vehicle** (`WHERE vehicle_id = ? AND
+  bucket_ms < ?`) rather than as one `WHERE bucket_ms < ?`: the table is keyed
+  `(vehicle_id, bucket_ms)`, so only the per-vehicle form can use the primary
+  key, and at a ten-year retention the full scan would read millions of rows a
+  day against the 5M/day Free ceiling to delete nothing.
 * Other vars: `SESSION_TTL_SECONDS` (1209600), `AUTH_TOKEN_TTL_SECONDS` (86400),
+  `RAW_RETENTION_DAYS` ("14"), `AGG_RETENTION_DAYS` ("3650"),
   `PASSWORD_ITERATIONS` ("100000"), `ADMIN_EMAILS`, `MQTT_PUBLIC_*`.
 * `[limits] cpu_ms` is deliberately absent: Workers Free does not allow raising it.
 
@@ -729,9 +805,11 @@ How ingest failures behave (read this before changing queue settings):
   per-attempt timeouts occur). Batching and idempotent retries smooth it out, but
   allow for multi-second latency.
 * **History resolution and retention.** `telemetry_samples` keeps 14 days;
-  `telemetry_1m` keeps 2 years and feeds the history charts. Full-resolution raw
-  deltas go to R2 as hourly NDJSON files (`raw/<vehicleId>/<hour>/…`), thinned to a
-  5-minute heartbeat while the car is idle. There is no browser UI for browsing R2.
+  `telemetry_1m` keeps 10 years (`AGG_RETENTION_DAYS`) and feeds the history
+  charts. Full-resolution raw deltas go to R2 as hourly NDJSON files
+  (`raw/<vehicleId>/<hour>/…`), thinned to a 5-minute heartbeat while the car is
+  idle, and are never swept. There is no browser UI for browsing R2, and no API
+  exposes it — an agent sees the typed columns, not the archive.
 * **Default tariff rate / currency is device-local** (`localStorage`) for display
   fallback; stored session costs come from server-side locations/segments.
 * **AI insight was removed.** Drives and charges are not sent to any LLM;

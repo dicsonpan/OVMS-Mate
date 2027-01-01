@@ -99,6 +99,11 @@ SESSION_TTL_SECONDS = "1209600"   # 14 days
 AUTH_TOKEN_TTL_SECONDS = "86400"  # 24 h
 # Raw telemetry retention before it is folded into minute aggregates.
 RAW_RETENTION_DAYS = "14"
+# Minute aggregates (telemetry_1m) retention. Ten years: this table is the only
+# long-term history, and at the observed rate (tens to a few hundred rows a day)
+# a decade is well inside the D1 Free storage budget. Lower it here rather than
+# in code if that ever stops being true.
+AGG_RETENTION_DAYS = "3650"
 # PBKDF2-HMAC-SHA256 iteration count for password hashing.
 # 100000 is the HARD CEILING for PBKDF2 in Workers: WebCrypto rejects anything
 # above it ("iteration counts above 100000 are not supported"), and in
@@ -136,7 +141,7 @@ MQTT_PUBLIC_TLS = "false"
 enabled = true
 
 # Daily retention sweep: drop raw samples, expired tokens/sessions and old
-# provisioning jobs. Minute aggregates are kept for two years.
+# provisioning jobs. Minute aggregates are kept for AGG_RETENTION_DAYS.
 [triggers]
 crons = ["17 3 * * *"]
 

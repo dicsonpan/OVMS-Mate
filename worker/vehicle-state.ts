@@ -157,8 +157,8 @@ const LATEST_HEARTBEAT_MS = 60_000; // the dashboard's hot row refreshes at leas
  * still produce a row every two seconds. The steps are chosen to be below what
  * any chart or badge can show.
  *
- * Two fields are deliberately absent, both for the same reason -- their noise
- * is larger than any step that would still be meaningful:
+ * Fields deliberately absent, all for the same reason -- their noise is larger
+ * than any step that would still be meaningful:
  *
  *  * `elevationM`. Measured on the live car, a parked i3's GNSS altitude wanders
  *    across a 14 m span (6.5 to 20.5 m) while nothing about the car changes.
@@ -170,11 +170,15 @@ const LATEST_HEARTBEAT_MS = 60_000; // the dashboard's hot row refreshes at leas
  *    full precision, so drive summaries are unaffected, and while the car is
  *    moving the odometer and coordinates already earn a row on every batch.
  *
- *  * `voltage12v`. The 12 V rail does wobble (12.67 to 12.75), but
- *    `telemetry_samples` has no `voltage_12v` column at all -- only
- *    `telemetry_latest` stores it, and `latestKey` still watches it there. In
- *    this fingerprint it could only ever cause a write for a value that is not
- *    stored.
+ *  * `current12v`, `gpsSq`, `satCount`, `cabinIntake`, `tripConsumptionWhKm`.
+ *    All are stored (migration 0004) but all wobble on a parked car. They ride
+ *    along on rows that some other field already earned, which costs nothing,
+ *    instead of earning rows of their own.
+ *
+ * `voltage12v` is now watched, at a coarse 0.5 V. `telemetry_samples` gained a
+ * `voltage_12v` column in migration 0004, and the rail idles at 12.67-12.75 V,
+ * so anything finer than 0.5 V would straddle the idle value and rewrite the
+ * row on almost every batch -- the same trap `latestKey` documents.
  */
 const QUANTUM: Record<string, number> = {
   soc: 0.5,
@@ -192,6 +196,18 @@ const QUANTUM: Record<string, number> = {
   pilotA: 0.5,
   lat: 0.0001,
   lng: 0.0001,
+  // Second-tier readings (migration 0004). Every one of these is either slow
+  // (temperatures, SoH) or only moves while the car is already earning rows
+  // (trip counters, consumption), so watching them cannot raise the write
+  // rate of a parked car.
+  voltage12v: 0.5,
+  soh: 1,
+  tempMotor: 1,
+  tempCharger: 1,
+  tempInverter: 1,
+  consumptionWhKm: 50,
+  tripKm: 0.5,
+  energyUsedKwh: 0.1,
 };
 
 /**
@@ -231,6 +247,14 @@ function sampleKey(s: Snapshot, pilotA: number | null): string {
     q(pilotA, 'pilotA'),
     q(s.lat, 'lat'),
     q(s.lng, 'lng'),
+    q(s.voltage12v, 'voltage12v'),
+    q(s.soh, 'soh'),
+    q(s.tempMotor, 'tempMotor'),
+    q(s.tempCharger, 'tempCharger'),
+    q(s.tempInverter, 'tempInverter'),
+    q(s.consumptionWhKm, 'consumptionWhKm'),
+    q(s.tripKm, 'tripKm'),
+    q(s.energyUsedKwh, 'energyUsedKwh'),
   ].join('|');
 }
 
@@ -680,9 +704,12 @@ export class VehicleState extends DurableObject<Env> {
                vehicle_id, ts_ms, day, poller_mode, car_awake, data_age_s, soc, soc_actual,
                power_kw, voltage_v, current_a, speed_kmh, odometer_km, range_est_km,
                temp_battery, temp_ambient, temp_cabin, charging, charge_power_kw, pilot_a,
-               lat, lng, elevation_m, payload
+               lat, lng, elevation_m,
+               consumption_wh_km, temp_motor, temp_charger, temp_inverter, soh, voltage_12v,
+               current_12v, trip_km, trip_consumption_wh_km, energy_used_kwh, gps_sq,
+               sat_count, cabin_intake, payload
              ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,
-                       ?21,?22,?23,?24)`,
+                       ?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37)`,
           )
           .bind(
             vehicleId,
@@ -708,6 +735,19 @@ export class VehicleState extends DurableObject<Env> {
             snap.lat,
             snap.lng,
             snap.elevationM,
+            snap.consumptionWhKm,
+            snap.tempMotor,
+            snap.tempCharger,
+            snap.tempInverter,
+            snap.soh,
+            snap.voltage12v,
+            snap.current12v,
+            snap.tripKm,
+            snap.tripConsumptionWhKm,
+            snap.energyUsedKwh,
+            snap.gpsSq,
+            snap.satCount,
+            snap.cabinIntake,
             null,
           ),
       );
@@ -983,6 +1023,19 @@ export class VehicleState extends DurableObject<Env> {
         odometerMax: null,
         lat: null,
         lng: null,
+        consumptionSum: 0, consumptionN: 0,
+        tempMotorSum: 0, tempMotorN: 0,
+        tempChargerSum: 0, tempChargerN: 0,
+        tempInverterSum: 0, tempInverterN: 0,
+        sohSum: 0, sohN: 0,
+        current12vSum: 0, current12vN: 0,
+        tripConsumptionSum: 0, tripConsumptionN: 0,
+        gpsSqSum: 0, gpsSqN: 0,
+        satCountSum: 0, satCountN: 0,
+        elevationSum: 0, elevationN: 0,
+        tripMax: null,
+        energyUsedMax: null,
+        cabinIntake: null,
       };
       return;
     }
@@ -1002,6 +1055,18 @@ export class VehicleState extends DurableObject<Env> {
     acc('tempCabinSum', 'tempCabinN', snap.tempCabin);
     acc('v12Sum', 'v12N', snap.voltage12v);
     acc('chargePowerSum', 'chargePowerN', snap.chargePowerKw);
+    acc('tempMotorSum', 'tempMotorN', snap.tempMotor);
+    acc('tempChargerSum', 'tempChargerN', snap.tempCharger);
+    acc('tempInverterSum', 'tempInverterN', snap.tempInverter);
+    acc('sohSum', 'sohN', snap.soh);
+    acc('current12vSum', 'current12vN', snap.current12v);
+    acc('tripConsumptionSum', 'tripConsumptionN', snap.tripConsumptionWhKm);
+    acc('gpsSqSum', 'gpsSqN', snap.gpsSq);
+    acc('satCountSum', 'satCountN', snap.satCount);
+    acc('elevationSum', 'elevationN', snap.elevationM);
+    // `v.b.consumption` reads 0 whenever the car is parked, so averaging those
+    // in would report a permanent zero. Only live batches count towards it.
+    if (isLive(snap)) acc('consumptionSum', 'consumptionN', snap.consumptionWhKm);
 
     if (snap.soc !== null) {
       cur.socMin = cur.socMin === null ? snap.soc : Math.min(cur.socMin, snap.soc);
@@ -1022,6 +1087,20 @@ export class VehicleState extends DurableObject<Env> {
       cur.lat = snap.lat;
       cur.lng = snap.lng;
     }
+    // Monotonic trip counters: the highest value in the minute, not an average.
+    // They reset when the trip is cleared, so a chart has to read a drop as a
+    // reset rather than as data.
+    if (snap.tripKm !== null) {
+      cur.tripMax = cur.tripMax === null ? snap.tripKm : Math.max(cur.tripMax, snap.tripKm);
+    }
+    if (snap.energyUsedKwh !== null) {
+      cur.energyUsedMax =
+        cur.energyUsedMax === null
+          ? snap.energyUsedKwh
+          : Math.max(cur.energyUsedMax, snap.energyUsedKwh);
+    }
+    // A string cannot be averaged; keep the last non-empty value of the minute.
+    if (snap.cabinIntake) cur.cabinIntake = snap.cabinIntake;
   }
 
   private async flushBucket(b: MinuteBucket): Promise<void> {
@@ -1031,8 +1110,12 @@ export class VehicleState extends DurableObject<Env> {
       `INSERT INTO telemetry_1m (
          vehicle_id, bucket_ms, n, soc_avg, soc_min, soc_max, power_avg, power_min, power_max,
          speed_avg, speed_max, temp_battery_avg, temp_ambient_avg, temp_cabin_avg,
-         voltage_12v_avg, charge_power_avg, odometer_max, lat, lng
-       ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
+         voltage_12v_avg, charge_power_avg, odometer_max, lat, lng,
+         consumption_avg, temp_motor_avg, temp_charger_avg, temp_inverter_avg, soh_avg,
+         current_12v_avg, trip_max, trip_consumption_avg, energy_used_max, gps_sq_avg,
+         sat_count_avg, elevation_avg, cabin_intake
+       ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,
+                 ?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32)
        ON CONFLICT(vehicle_id, bucket_ms) DO UPDATE SET
          n = n + excluded.n,
          soc_avg = excluded.soc_avg, soc_min = MIN(soc_min, excluded.soc_min),
@@ -1046,7 +1129,20 @@ export class VehicleState extends DurableObject<Env> {
          voltage_12v_avg = excluded.voltage_12v_avg,
          charge_power_avg = excluded.charge_power_avg,
          odometer_max = MAX(odometer_max, excluded.odometer_max),
-         lat = excluded.lat, lng = excluded.lng`,
+         lat = excluded.lat, lng = excluded.lng,
+         consumption_avg = excluded.consumption_avg,
+         temp_motor_avg = excluded.temp_motor_avg,
+         temp_charger_avg = excluded.temp_charger_avg,
+         temp_inverter_avg = excluded.temp_inverter_avg,
+         soh_avg = excluded.soh_avg,
+         current_12v_avg = excluded.current_12v_avg,
+         trip_max = MAX(trip_max, excluded.trip_max),
+         trip_consumption_avg = excluded.trip_consumption_avg,
+         energy_used_max = MAX(energy_used_max, excluded.energy_used_max),
+         gps_sq_avg = excluded.gps_sq_avg,
+         sat_count_avg = excluded.sat_count_avg,
+         elevation_avg = excluded.elevation_avg,
+         cabin_intake = COALESCE(excluded.cabin_intake, cabin_intake)`,
     )
       .bind(
         this.meta.vehicleId,
@@ -1068,6 +1164,19 @@ export class VehicleState extends DurableObject<Env> {
         b.odometerMax,
         b.lat,
         b.lng,
+        avg(b.consumptionSum, b.consumptionN),
+        avg(b.tempMotorSum, b.tempMotorN),
+        avg(b.tempChargerSum, b.tempChargerN),
+        avg(b.tempInverterSum, b.tempInverterN),
+        avg(b.sohSum, b.sohN),
+        avg(b.current12vSum, b.current12vN),
+        b.tripMax,
+        avg(b.tripConsumptionSum, b.tripConsumptionN),
+        b.energyUsedMax,
+        avg(b.gpsSqSum, b.gpsSqN),
+        avg(b.satCountSum, b.satCountN),
+        avg(b.elevationSum, b.elevationN),
+        b.cabinIntake,
       )
       .run();
   }

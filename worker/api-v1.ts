@@ -199,14 +199,20 @@ export async function handleV1(request: Request, env: Env, path: string): Promis
           `SELECT ts_ms, poller_mode, car_awake, data_age_s, soc, soc_actual, power_kw,
                   voltage_v, current_a, speed_kmh, odometer_km, range_est_km,
                   temp_battery, temp_ambient, temp_cabin, charging, charge_power_kw,
-                  pilot_a, lat, lng, elevation_m
+                  pilot_a, lat, lng, elevation_m,
+                  consumption_wh_km, temp_motor, temp_charger, temp_inverter, soh,
+                  voltage_12v, current_12v, trip_km, trip_consumption_wh_km,
+                  energy_used_kwh, gps_sq, sat_count, cabin_intake
              FROM telemetry_samples WHERE vehicle_id = ?1 AND ts_ms BETWEEN ?2 AND ?3
             ORDER BY ts_ms ASC LIMIT ?4`,
         ).bind(vehicleId, fromMs, toMs, lim).all()
       : await env.DB.prepare(
           `SELECT bucket_ms AS ts_ms, n, soc_avg, soc_min, soc_max, power_avg, power_min, power_max,
                   speed_avg, speed_max, temp_battery_avg, temp_ambient_avg, temp_cabin_avg,
-                  voltage_12v_avg, charge_power_avg, odometer_max, lat, lng
+                  voltage_12v_avg, charge_power_avg, odometer_max, lat, lng,
+                  consumption_avg, temp_motor_avg, temp_charger_avg, temp_inverter_avg,
+                  soh_avg, current_12v_avg, trip_max, trip_consumption_avg,
+                  energy_used_max, gps_sq_avg, sat_count_avg, elevation_avg, cabin_intake
              FROM telemetry_1m WHERE vehicle_id = ?1 AND bucket_ms BETWEEN ?2 AND ?3
             ORDER BY bucket_ms ASC LIMIT ?4`,
         ).bind(vehicleId, fromMs, toMs, lim).all();

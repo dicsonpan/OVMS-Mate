@@ -87,6 +87,12 @@ export default {
     const cutoff = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
     const cutoffMs = Date.now() - days * 86400_000;
 
+    // Minute aggregates are kept for `AGG_RETENTION_DAYS` (ten years by
+    // default). This used to be a hard-coded 730 days with no way to change it
+    // short of a deploy.
+    const aggDays = Math.max(1, parseInt(env.AGG_RETENTION_DAYS || '3650', 10) || 3650);
+    const aggCutoffMs = Date.now() - aggDays * 86400_000;
+
     await env.DB.batch([
       env.DB.prepare(`DELETE FROM telemetry_samples WHERE day < ?1`).bind(cutoff),
       env.DB.prepare(`DELETE FROM auth_tokens WHERE expires_at < ?1`)
@@ -95,16 +101,29 @@ export default {
         .bind(new Date(Date.now() - 30 * 86400_000).toISOString()),
       env.DB.prepare(`DELETE FROM mqtt_jobs WHERE completed_at IS NOT NULL AND completed_at < ?1`)
         .bind(new Date(Date.now() - 30 * 86400_000).toISOString()),
-      // Keep two years of minute aggregates.
-      env.DB.prepare(`DELETE FROM telemetry_1m WHERE bucket_ms < ?1`).bind(
-        Date.now() - 730 * 86400_000,
-      ),
       env.DB.prepare(`DELETE FROM audit_logs WHERE created_at < ?1`).bind(
         new Date(Date.now() - 180 * 86400_000).toISOString(),
       ),
     ]);
 
-    console.log('retention sweep done', { cutoff, cutoffMs });
+    // `telemetry_1m` is keyed `(vehicle_id, bucket_ms)`, so a bare
+    // `WHERE bucket_ms < ?` cannot use the primary key and scans the whole
+    // table. At a ten-year retention that is millions of rows read every day
+    // against a 5M/day Free-plan ceiling -- for a delete that normally matches
+    // nothing at all. Deleting per vehicle turns it into a primary-key range
+    // scan that only touches the rows actually being dropped.
+    let dropped1m = 0;
+    const vehicles = await env.DB.prepare(`SELECT id FROM vehicles`).all<{ id: string }>();
+    for (const v of vehicles.results) {
+      const res = await env.DB.prepare(
+        `DELETE FROM telemetry_1m WHERE vehicle_id = ?1 AND bucket_ms < ?2`,
+      )
+        .bind(v.id, aggCutoffMs)
+        .run();
+      dropped1m += res.meta?.changes ?? 0;
+    }
+
+    console.log('retention sweep done', { cutoff, cutoffMs, aggDays, aggCutoffMs, dropped1m });
   },
 };
 
