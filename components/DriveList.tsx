@@ -36,10 +36,9 @@ const DriveList: React.FC<DriveListProps> = ({ vehicleId, onViewMap }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Filter States. Default to the last year rather than the current month:
-  // a month with no driving (or a freshly imported history) would otherwise
-  // open on an empty list with no hint that older data exists.
-  const [startDate, setStartDate] = useState(getMonthsAgo(12));
+  // Filter States. Default to the current month; older history is one click
+  // away via the presets.
+  const [startDate, setStartDate] = useState(getFirstDayOfMonth());
   const [endDate, setEndDate] = useState(getToday());
 
   // Initial Load

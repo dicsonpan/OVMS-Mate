@@ -17,7 +17,13 @@
  *  3. It spread the session's energy uniformly over time. A charge that
  *     tapers to zero at 100% does not draw at a constant rate, so the
  *     valley/peak split was wrong even in the right timezone. We now weight
- *     by the recorded `charge_points` power curve (grid side when available).
+ *     by the recorded `charge_points` power curve.
+ *  4. It preferred grid-side energy/power (`added_kwh_grid`, `grid_power_kw`),
+ *     which on this i3 is derived from per-phase AC readings that can be stuck
+ *     at a constant value. That billed a 13 kWh battery gain as ~30 kWh of
+ *     grid energy, so the total disagreed with the battery-side kWh and split
+ *     shown in the UI. Costing now uses the battery-side energy (`power_kw`,
+ *     `added_kwh_battery`) — the same numbers the card displays.
  */
 
 import type { Env } from './types';
@@ -186,24 +192,25 @@ export async function computeChargeCost(
 
   const minutes = Math.round((endMs - startMs) / 60000);
   if (chosen.is_flat_rate && chosen.flat_rate !== null) {
+    const flatCost = round(kwh * chosen.flat_rate, 2);
     return {
-      cost: kwh * chosen.flat_rate,
+      cost: flatCost,
       currency: chosen.currency,
       locationId: chosen.id,
-      breakdown: [{ rate: chosen.flat_rate, energyKwh: kwh, cost: kwh * chosen.flat_rate, minutes }],
+      breakdown: [{ rate: chosen.flat_rate, energyKwh: round(kwh, 4), cost: flatCost, minutes }],
     };
   }
 
   const segs = segsOf(chosen.id);
   if (!segs.length) {
-    return chosen.flat_rate !== null
-      ? {
-          cost: kwh * chosen.flat_rate,
-          currency: chosen.currency,
-          locationId: chosen.id,
-          breakdown: [{ rate: chosen.flat_rate, energyKwh: kwh, cost: kwh * chosen.flat_rate, minutes }],
-        }
-      : null;
+    if (chosen.flat_rate === null) return null;
+    const flatCost = round(kwh * chosen.flat_rate, 2);
+    return {
+      cost: flatCost,
+      currency: chosen.currency,
+      locationId: chosen.id,
+      breakdown: [{ rate: chosen.flat_rate, energyKwh: round(kwh, 4), cost: flatCost, minutes }],
+    };
   }
 
   const rateAt = (ms: number): number => {
@@ -216,8 +223,9 @@ export async function computeChargeCost(
     return seg?.rate ?? segs[0].rate;
   };
 
-  // Weight energy by the actual power curve. `charge_points` are stored at
-  // ~1 minute intervals; grid power is what the bill measures, so prefer it.
+  // Weight energy by the actual battery power curve. Battery power integrates
+  // to the kWh shown on the card; grid-side readings are only a fallback when
+  // a sample has no battery power.
   const points = await env.DB.prepare(
     `SELECT ts_ms, power_kw, grid_power_kw FROM charge_points
       WHERE charge_id = ?1 AND ts_ms BETWEEN ?2 AND ?3
@@ -234,8 +242,8 @@ export async function computeChargeCost(
     for (let i = 0; i < rows.length - 1; i++) {
       const a = rows[i];
       const b = rows[i + 1];
-      const pa = a.grid_power_kw ?? a.power_kw ?? 0;
-      const pb = b.grid_power_kw ?? b.power_kw ?? pa;
+      const pa = a.power_kw ?? a.grid_power_kw ?? 0;
+      const pb = b.power_kw ?? b.grid_power_kw ?? pa;
       const hours = Math.max(0, (b.ts_ms - a.ts_ms) / 3_600_000);
       slices.push({ from: a.ts_ms, to: b.ts_ms, energy: ((pa + pb) / 2) * hours });
     }
@@ -256,34 +264,54 @@ export async function computeChargeCost(
   }
 
   const byRate = new Map<number, { rate: number; energyKwh: number; cost: number; minutes: number }>();
-  let cost = 0;
   for (const slice of slices) {
     const rate = rateAt((slice.from + slice.to) / 2);
-    const sliceCost = slice.energy * rate;
-    cost += sliceCost;
     const entry = byRate.get(rate) ?? { rate, energyKwh: 0, cost: 0, minutes: 0 };
     entry.energyKwh += slice.energy;
-    entry.cost += sliceCost;
+    entry.cost += slice.energy * rate;
     entry.minutes += Math.max(0, (slice.to - slice.from) / 60000);
     byRate.set(rate, entry);
   }
+  // Round each segment to cents and make the total their sum, so the cost in
+  // the header always equals the sum of the rows rendered underneath it.
+  const breakdown = [...byRate.values()].map((e) => ({
+    rate: e.rate,
+    energyKwh: round(e.energyKwh, 4),
+    cost: round(e.cost, 2),
+    minutes: Math.round(e.minutes),
+  }));
+  const cost = round(breakdown.reduce((sum, b) => sum + b.cost, 0), 2);
   return {
-    cost: round(cost, 4),
+    cost,
     currency: chosen.currency,
     locationId: chosen.id,
-    breakdown: [...byRate.values()].map((e) => ({
-      rate: e.rate,
-      energyKwh: round(e.energyKwh, 4),
-      cost: round(e.cost, 4),
-      minutes: Math.round(e.minutes),
-    })),
+    breakdown,
   };
 }
 
+/** `cost_breakdown` is stored as JSON text; read APIs return it as an array. */
+export function parseCostBreakdown(value: unknown): CostResult['breakdown'] | undefined {
+  if (Array.isArray(value)) return value as CostResult['breakdown'];
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      const parsed = JSON.parse(value);
+      if (Array.isArray(parsed)) return parsed as CostResult['breakdown'];
+    } catch {
+      /* fall through to undefined so the caller recomputes */
+    }
+  }
+  return undefined;
+}
+
 /**
- * Enriches a page of charge rows that have no stored cost (legacy rows, or a
- * session that closed while the D1 write quota was exhausted). Read-only: the
- * API does not attempt a backfill write, so it works even at the quota ceiling.
+ * Enriches a page of charge rows whose cost/breakdown is missing (legacy rows,
+ * sessions closed before breakdowns were persisted, or a session that closed
+ * while the D1 write quota was exhausted). Read-only: the API does not attempt
+ * a backfill write, so it works even at the quota ceiling.
+ *
+ * Rows with a stored breakdown keep their stored cost; rows with only a legacy
+ * cost (or neither) are recomputed so the header cost and the displayed split
+ * always agree.
  */
 export async function enrichChargeCosts(
   env: Env,
@@ -291,16 +319,25 @@ export async function enrichChargeCosts(
   vehicleId: string,
   rows: Array<Record<string, unknown>>,
 ): Promise<Array<Record<string, unknown>>> {
-  const need = rows.filter(
-    (r) => r.cost === null || r.cost === undefined,
+  const normalized = rows.map((r) => {
+    const breakdown = parseCostBreakdown(r.cost_breakdown);
+    return breakdown ? { ...r, cost_breakdown: breakdown } : r;
+  });
+  const need = normalized.filter(
+    (r) =>
+      r.cost === null ||
+      r.cost === undefined ||
+      !Array.isArray(r.cost_breakdown) ||
+      r.cost_breakdown.length === 0,
   );
-  if (!need.length) return rows;
+  if (!need.length) return normalized;
   const ctx = await loadTariffContext(env, userId, vehicleId);
-  if (!ctx.locations.length) return rows;
+  if (!ctx.locations.length) return normalized;
 
-  const computed = new Map<string, CostResult & { computed: boolean }>();
+  const computed = new Map<string, CostResult>();
   for (const r of need) {
-    const kwh = Number(r.added_kwh_grid ?? r.added_kwh_battery ?? 0);
+    // Bill the battery-side energy, matching the kWh the card displays.
+    const kwh = Number(r.added_kwh_battery ?? r.added_kwh_grid ?? 0);
     const startMs = Number(r.start_ms);
     const endMs = Number(r.end_ms);
     if (!Number.isFinite(kwh) || kwh <= 0 || !Number.isFinite(startMs) || !Number.isFinite(endMs)) continue;
@@ -315,9 +352,9 @@ export async function enrichChargeCosts(
       startMs,
       endMs,
     }, ctx);
-    if (result) computed.set(String(r.id), { ...result, computed: true });
+    if (result) computed.set(String(r.id), result);
   }
-  return rows.map((r) => {
+  return normalized.map((r) => {
     const c = computed.get(String(r.id));
     if (!c) return r;
     return {

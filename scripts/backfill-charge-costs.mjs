@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 /**
- * One-off (and safely re-runnable) backfill of `charges.cost`.
+ * One-off (and safely re-runnable) backfill of `charges.cost` and
+ * `charges.cost_breakdown`.
  *
  * Why this exists: the tariff calculation was fixed long after the historical
- * sessions were imported, so their `cost` column stayed NULL. The read APIs
- * cover that with `enrichChargeCosts()` (compute on read, no write needed),
- * which keeps the UI correct even when the D1 Free daily write quota is
- * exhausted. Once quota is available, this script persists the same numbers
+ * sessions were imported, so their `cost` column stayed NULL (and rows closed
+ * before breakdowns were persisted have a stale total with no split). The read
+ * APIs cover that with `enrichChargeCosts()` (compute on read, no write
+ * needed), which keeps the UI correct even when the D1 Free daily write quota
+ * is exhausted. Once quota is available, this script persists the same numbers
  * so direct DB queries/exports see them too.
  *
  * It deliberately does NOT reimplement the tariff logic: it asks the deployed
@@ -64,7 +66,13 @@ async function main() {
   const updates = [];
   let skipped = 0;
   for (const c of rows) {
-    if (!c.cost_computed_on_read || typeof c.cost !== 'number' || !Number.isFinite(c.cost)) {
+    if (
+      !c.cost_computed_on_read ||
+      typeof c.cost !== 'number' ||
+      !Number.isFinite(c.cost) ||
+      !Array.isArray(c.cost_breakdown) ||
+      c.cost_breakdown.length === 0
+    ) {
       skipped += 1;
       continue;
     }
@@ -73,9 +81,10 @@ async function main() {
     const loc = c.tariff_location_id && UUID.test(String(c.tariff_location_id))
       ? `, tariff_location_id='${c.tariff_location_id}'`
       : '';
+    const breakdown = JSON.stringify(c.cost_breakdown).replace(/'/g, "''");
     updates.push(
-      `UPDATE charges SET cost=${c.cost.toFixed(4)}, currency='${currency}'${loc} ` +
-        `WHERE id='${c.id}' AND cost IS NULL;`,
+      `UPDATE charges SET cost=${c.cost.toFixed(4)}, currency='${currency}'${loc}, ` +
+        `cost_breakdown='${breakdown}' WHERE id='${c.id}';`,
     );
   }
 

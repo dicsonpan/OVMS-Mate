@@ -17,7 +17,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { buildSnapshot, freshness, isLive } from './metrics';
 import { deriveStatus } from './status';
-import { computeChargeCost } from './cost';
+import { computeChargeCost, type CostResult } from './cost';
 import {
   emptyTripState,
   step,
@@ -918,7 +918,8 @@ export class VehicleState extends DurableObject<Env> {
           lat: c.lat,
           lng: c.lng,
           locationName: c.location,
-          kwh: sum.addedKwhGrid ?? sum.addedKwhBattery,
+          // Battery-side energy matches the kWh the UI shows and the power curve.
+          kwh: sum.addedKwhBattery ?? sum.addedKwhGrid,
           startMs: c.startMs,
           endMs: c.endMs,
         });
@@ -931,8 +932,8 @@ export class VehicleState extends DurableObject<Env> {
                  avg_power_kw=?8, max_power_kw=?9, max_pilot_a=?10, cable_capacity_a=?11,
                  duration_s=?12, interruption_reasons=?13, error_codes=?14,
                  derating_reasons=?15, cost=?16, currency=?17, tariff_location_id=?18,
-                 complete=1
-               WHERE id=?19`,
+                 cost_breakdown=?19, complete=1
+               WHERE id=?20`,
             )
             .bind(
               new Date(c.endMs).toISOString(),
@@ -953,6 +954,7 @@ export class VehicleState extends DurableObject<Env> {
               cost?.cost ?? null,
               cost?.currency ?? null,
               cost?.locationId ?? null,
+              cost ? JSON.stringify(cost.breakdown) : null,
               c.id,
             ),
         );
@@ -987,10 +989,15 @@ export class VehicleState extends DurableObject<Env> {
     kwh: number;
     startMs: number;
     endMs: number;
-  }): Promise<{ cost: number; currency: string; locationId: string } | null> {
+  }): Promise<{ cost: number; currency: string; locationId: string; breakdown: CostResult['breakdown'] } | null> {
     const result = await computeChargeCost(this.env, input);
     return result
-      ? { cost: result.cost, currency: result.currency, locationId: result.locationId }
+      ? {
+          cost: result.cost,
+          currency: result.currency,
+          locationId: result.locationId,
+          breakdown: result.breakdown,
+        }
       : null;
   }
 

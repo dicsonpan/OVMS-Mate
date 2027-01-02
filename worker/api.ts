@@ -690,7 +690,7 @@ export async function handleCharges(
             added_kwh_battery, added_kwh_grid, charger_efficiency, avg_power_kw,
             max_power_kw, max_pilot_a, cable_capacity_a, duration_s,
             interruption_reasons, error_codes, derating_reasons, cost, currency,
-            tariff_location_id, complete
+            tariff_location_id, cost_breakdown, complete
        FROM charges
       WHERE ${where.join(' AND ')}
       ORDER BY start_ms DESC

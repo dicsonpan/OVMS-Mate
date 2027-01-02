@@ -122,7 +122,7 @@ Why this shape:
 | `capacitor.config.ts`, `android/` | Capacitor 8 Android shell (`com.ovmsmate.app`) |
 | `harmony/` | HarmonyOS NEXT ArkTS Stage shell (`com.ovmsmate.app`) |
 | `ovmsmate/` | Native WeChat mini program |
-| `migrations/` | D1 migrations: `0001_init.sql`, `0002_beta_access.sql`, `0003_drop_ai_configs.sql` |
+| `migrations/` | D1 migrations: `0001_init.sql`, `0002_beta_access.sql`, `0003_drop_ai_configs.sql`, `0004_telemetry_extra.sql`, `0005_charge_cost_breakdown.sql` |
 | `scripts/` | `check-shell-origins.mjs` (`guard:shells`), `migrate-supabase.mjs`, `backfill-charge-costs.mjs` |
 | `docs/SHELLS_ANDROID_HARMONY.md` | Detailed shell rationale, cloud build walk-through and release blockers |
 | `.github/workflows/build-android.yml` | GitHub Actions cloud debug APK build (runs on pushes to `main` touching shell/SPA files, or manually) |
@@ -308,10 +308,18 @@ and by read APIs (`enrichChargeCosts`, for rows whose `cost` is still NULL):
   `Asia/Shanghai`). The formatter is memoized per timezone (capped cache) —
   constructing one per slice used to blow the outer Worker's 10 ms CPU budget
   when a page of 50 un-priced charges was read.
-* **Energy weighting:** energy is weighted by the recorded `charge_points` curve
-  (grid side preferred), scaled to the session's integrated kWh total, then
-  grouped per rate into `cost_breakdown`. Sessions without a matched segment list
-  fall back to `flat_rate`.
+* **Energy weighting:** energy is weighted by the recorded `charge_points`
+  battery power curve (`power_kw`, with `grid_power_kw` only as a fallback),
+  scaled to the session's battery-side kWh total, then grouped per rate into
+  `cost_breakdown`. The battery side is the basis because the UI shows the
+  battery kWh, and the i3's per-phase grid reading can stick at a constant
+  value (billing a 13 kWh charge as ~30 kWh). Sessions without a matched
+  segment list fall back to `flat_rate`.
+* **Stored split:** the Durable Object writes `cost_breakdown` (JSON) alongside
+  `cost`; each segment cost is rounded to cents and the total is their sum, so
+  the card header always equals the split rows underneath. Rows without a
+  stored breakdown are recomputed on read, and their old total is replaced in
+  the response so the two can never disagree.
 
 `scripts/backfill-charge-costs.mjs` persists computed costs through the agent
 API so it uses exactly the same rules as ingest. A fallback default rate and

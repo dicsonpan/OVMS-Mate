@@ -60,16 +60,20 @@ const getRateForTime = (ms: number, segments: TariffSegment[], timeZone: string)
 
 /**
  * Calculates the total cost of a charging session.
- * 
+ *
  * Strategy:
- * 1. If we have chartData (power samples), we integrate (Riemann sum) power over time,
- *    applying the specific rate for each time interval. This is very accurate.
- * 2. If no chartData, we fallback to a simple (Total kWh * Rate at Start Time).
+ * 1. The server computes the authoritative cost from the full-resolution power
+ *    curve in the vehicle's timezone. Only fall back to the browser estimate
+ *    for rows that never got a server cost.
+ * 2. In the browser fallback, TOU sessions reuse the peak/valley breakdown so
+ *    the total always equals the sum of the rows rendered underneath it.
  */
 export const calculateSessionCost = (session: ChargeSession, config: OvmsConfig): number => {
-  // The server computes the authoritative cost from the full-resolution power
-  // curve in the vehicle's timezone. Only fall back to the browser estimate
-  // for legacy rows (migrated before server-side costing existed).
+  // The server's total is the sum of its breakdown rows; preferring that sum
+  // keeps the header, the summary card and the breakdown in lockstep.
+  if (Array.isArray(session.costBreakdown) && session.costBreakdown.length > 0) {
+    return session.costBreakdown.reduce((sum, b) => sum + b.cost, 0);
+  }
   if (typeof session.serverCost === 'number') return session.serverCost;
   const defaultRate = config.costPerKwh || 0;
   const timeZone = config.timezone || 'Asia/Shanghai';
@@ -86,43 +90,16 @@ export const calculateSessionCost = (session: ChargeSession, config: OvmsConfig)
   }
 
   // Case 3: Known Location, Time-of-Use (TOU)
-  // We need chart data to calculate this accurately.
-  if (!session.chartData || session.chartData.length < 2) {
-    // Fallback: Use rate at start time
-    const startRate = locationConfig.timeSlots
-      ? getRateForTime(new Date(session.date).getTime(), locationConfig.timeSlots, timeZone)
-      : defaultRate;
-    return session.addedKwh * startRate;
+  const breakdown = calculateSessionBreakdown(session, config);
+  if (breakdown.length > 0) {
+    return breakdown.reduce((sum, b) => sum + b.cost, 0);
   }
 
-  let totalCost = 0;
-  const segments = locationConfig.timeSlots || [];
-
-  // Iterate through chart points to calculate energy in each interval
-  for (let i = 0; i < session.chartData.length - 1; i++) {
-    const p1 = session.chartData[i];
-    const p2 = session.chartData[i+1];
-
-    const t1 = p1.timestamp;
-    const t2 = p2.timestamp;
-    
-    // Duration in hours
-    const durationHours = (t2 - t1) / (1000 * 60 * 60);
-    
-    // Average power in this interval (kW)
-    // Using trapezoidal rule approximation or just simple average
-    const avgPowerKw = (p1.power + p2.power) / 2;
-    
-    // Energy added in this tiny interval (kWh)
-    const energyKwh = avgPowerKw * durationHours;
-
-    // Determine rate at the midpoint of this interval
-    const rate = getRateForTime((t1 + t2) / 2, segments, timeZone);
-
-    totalCost += energyKwh * rate;
-  }
-
-  return totalCost;
+  // No usable tariff segments: use the rate at start time (or the default).
+  const startRate = locationConfig.timeSlots?.length
+    ? getRateForTime(new Date(session.date).getTime(), locationConfig.timeSlots, timeZone)
+    : defaultRate;
+  return session.addedKwh * startRate;
 };
 
 /**
@@ -170,10 +147,11 @@ export const calculateSessionBreakdown = (
       for (const e of byRate.values()) { e.energyKwh *= k; e.cost *= k; }
     }
   }
+  // Round to cents and sum so the displayed rows add up to the header total.
   return [...byRate.values()].map((e) => ({
     rate: e.rate,
     energyKwh: Number(e.energyKwh.toFixed(3)),
-    cost: Number(e.cost.toFixed(3)),
+    cost: Number(e.cost.toFixed(2)),
     minutes: Math.round(e.minutes),
   }));
 };

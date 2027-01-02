@@ -39,9 +39,9 @@ const ChargingStats: React.FC<ChargingStatsProps> = ({ vehicleId, config }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Filter States. Default to the last year rather than the current month, for
-  // the same reason as the drive list: an empty first screen hides the history.
-  const [startDate, setStartDate] = useState(getMonthsAgo(12));
+  // Filter States. Default to the current month; older history is one click
+  // away via the presets.
+  const [startDate, setStartDate] = useState(getFirstDayOfMonth());
   const [endDate, setEndDate] = useState(getToday());
 
   // Initial Load
@@ -247,11 +247,20 @@ const ChargeCard: React.FC<{ charge: ChargeSession; config: OvmsConfig; formatCu
 
     const formatTime = (iso: string) => fmtTime(iso, locale);
 
-    // Calculate individual cost and its peak/valley split
-    const sessionCost = useMemo(() => calculateSessionCost(charge, config), [charge, config]);
+    // Peak/valley split: prefer the server's persisted breakdown, otherwise
+    // mirror the billing rules in the browser. The header cost is always the
+    // sum of these rows when a breakdown is shown, so the two can never
+    // disagree (a stale server cost used to be paired with a client split).
     const breakdown = useMemo(
       () => charge.costBreakdown ?? calculateSessionBreakdown(charge, config),
       [charge, config],
+    );
+    const sessionCost = useMemo(
+      () =>
+        breakdown.length > 0
+          ? breakdown.reduce((sum, b) => sum + b.cost, 0)
+          : calculateSessionCost(charge, config),
+      [charge, config, breakdown],
     );
 
     // Chart Data Preparation
